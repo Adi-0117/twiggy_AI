@@ -8,6 +8,15 @@ export const restaurants = read("restaurants").map(
 );
 const dishes = read("dishes");
 const byId = new Map(dishes.map((d) => [d.id, d]));
+export const dishById = (id: string) => byId.get(id);
+export const allDishes: readonly any[] = dishes;
+export const baseDishes: string[] = [
+  ...new Set(
+    dishes.map((d) =>
+      d.name.replace(/ \((?:Regular|Combo|Special|Large)\)$/, "").toLowerCase(),
+    ),
+  ),
+];
 const restaurant = (id: string) => restaurants.find((r) => r.id === id);
 function check(condition: any, message: string) {
   if (!condition) throw new Problem(message);
@@ -31,14 +40,40 @@ function allowed(d: any, p: any) {
     !p.allergens.some((a: string) => d.allergens.includes(a))
   );
 }
+// Allergies stated in chat are enforced exactly like saved ones, in every tool.
+export const eater = (s: any) => ({
+  ...s.profile,
+  allergens: [...new Set([...s.profile.allergens, ...(s.avoid || [])])],
+});
+export async function avoid(token: string, allergens: string[]) {
+  return change(token, (s) => {
+    const known = eater(s).allergens;
+    const added = allergens.filter((a) => !known.includes(a));
+    s.avoid = [...new Set([...(s.avoid || []), ...added])];
+    const conflicts = (id: string) =>
+      byId.get(id)?.allergens.some((a: string) => added.includes(a));
+    const removed = s.cart
+      .filter((i: any) => conflicts(i.dish_id))
+      .map((i: any) => byId.get(i.dish_id).name);
+    if (removed.length) {
+      s.cart = s.cart.filter((i: any) => !conflicts(i.dish_id));
+      reset(s);
+    }
+    if (conflicts(s.context.pick)) delete s.context.pick;
+    return { added, removed };
+  });
+}
 export function search(s: any, a: any, menu = false) {
-  const p = s.profile;
+  const p = eater(s);
+  const queryWords: string[] = a.query?.toLowerCase().split(/\s+/) || [];
+  const named = (d: any) =>
+    queryWords.every((w) => d.name.toLowerCase().includes(w));
   if (menu)
     check(
       restaurant(a.restaurant_id)?.city === p.city,
       "Restaurant unavailable in your city",
     );
-  const results = [];
+  let results: any[] = [];
   for (const r of restaurants) {
     if (
       r.city !== p.city ||
@@ -55,27 +90,31 @@ export function search(s: any, a: any, menu = false) {
           d.restaurant_id === r.id &&
           allowed(d, p) &&
           (!a.veg || d.veg_type === "veg") &&
+          (!a.non_veg || d.veg_type === "nonveg") &&
           (!a.jain || d.jain_friendly) &&
           !a.exclude?.some((x: string) => d.allergens.includes(x)) &&
           d.price <= (a.max_price ?? (menu ? Infinity : p.budget)) &&
           d.prep_minutes + t <= (a.max_eta ?? Infinity) &&
           d.spice_level >= (a.min_spice ?? 0) &&
           d.spice_level <= (a.max_spice ?? 5) &&
-          (!a.query ||
-            a.query
-              .toLowerCase()
-              .split(/\s+/)
-              .every((w: string) =>
-                (r.name + " " + r.cuisine + " " + d.name)
-                  .toLowerCase()
-                  .includes(w),
-              )),
+          queryWords.every((w) =>
+            (r.name + " " + r.cuisine + " " + d.name).toLowerCase().includes(w),
+          ),
       )
       .map((d) => ({ ...d, eta_minutes: t + d.prep_minutes }))
       .sort((x, y) => y.rating - x.rating || x.eta_minutes - y.eta_minutes);
-    if (list.length || menu)
-      results.push({ ...r, dishes: menu ? list : list.slice(0, 3) });
+    if (list.length || menu) results.push({ ...r, dishes: list });
   }
+  // A dish actually called "masala dosa" beats any dish sold at a Dosa House.
+  if (queryWords.length && results.some((r) => r.dishes.some(named)))
+    results = results
+      .map((r) => ({ ...r, dishes: r.dishes.filter(named) }))
+      .filter((r) => r.dishes.length || menu);
+  if (!menu)
+    results = results.map((r) => ({
+      ...r,
+      dishes: r.dishes.slice(0, a.per_restaurant ?? 3),
+    }));
   return menu
     ? { restaurant: results[0] }
     : {
@@ -93,7 +132,7 @@ export function cart(s: any) {
       "Restaurant closed or unavailable",
     );
     check(
-      allowed(d, s.profile),
+      allowed(d, eater(s)),
       "Dish conflicts with dietary or allergen restrictions",
     );
     return {
@@ -135,6 +174,7 @@ const filters = {
   max_price: z.number().positive().optional(),
   max_eta: z.number().positive().optional(),
   veg: z.boolean().optional(),
+  non_veg: z.boolean().optional(),
   jain: z.boolean().optional(),
   exclude: allergies.optional(),
   min_spice: z.number().min(0).max(5).optional(),
@@ -149,6 +189,7 @@ export const specs: Record<string, [string, z.ZodRawShape, z.ZodRawShape]> = {
       cuisine: id.optional(),
       min_rating: z.number().min(0).max(5).optional(),
       limit: qty.optional(),
+      per_restaurant: z.number().int().min(1).max(25).optional(),
     },
     {
       restaurants: z.array(

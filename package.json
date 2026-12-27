@@ -7,7 +7,7 @@
     "test": "tests"
   },
   "scripts": {
-    "test": "node --test tests/commerce.test.ts",
+    "test": "node --import ./tests/setup.mjs --test \"tests/*.test.ts\"",
     "start": "node --env-file-if-exists=.env src/server.ts",
     "build": "vite build web",
     "eval": "node --env-file-if-exists=.env tests/eval.ts",
@@ -19,6 +19,7 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
@@ -31,7 +32,7 @@
     "react-dom": "^19.3.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@fontsource-variable/dm-sans": "^6.0.0",

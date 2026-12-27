@@ -64,28 +64,29 @@ npm test
 npm run eval
 ```
 
-Tests spawn local servers with isolated accounts. Set TEST_URL to a deployed origin to target its HTTP endpoints instead. The eval command reads .env. With a paid provider, set INPUT_USD_M and OUTPUT_USD_M to your input and output prices per million tokens. The script uses returned token counts and illustrative defaults of 1 and 5 USD per million respectively. Review the model call and fallback counts alongside cost.
+Tests spawn local servers with isolated accounts and make no model calls. `npm run eval -- --set scenarios` replays the project's own reworded and multi-turn conversations. Add `--concurrency 6` for speed or `--out file.json` to save results. Set TEST_URL to a deployed origin to target its HTTP endpoints instead. The eval command reads .env. With a paid provider, set INPUT_USD_M and OUTPUT_USD_M to your input and output prices per million tokens. The script uses returned token counts and illustrative defaults of 1 and 5 USD per million respectively. Review the model call and fallback counts alongside cost.
 
-### Measured local baseline
+### Measured results
 
-The full 40 supplied cases ran through HTTP chat and the official MCP client against the seeded catalogue. This is the keyless parser baseline. Live Claude quality, provider latency and hidden scores remain unmeasured.
+Single local runs on 27 December 2026 through HTTP chat and the official MCP client, with `claude-haiku-4-5-20251001`. Model results can vary between runs. The deployed site and hidden tests were not measured.
 
-| Metric | Result |
-|---|---:|
-| Task checks passed | 35 / 40 (87.5%) |
-| Detected constraint violations | 0 |
-| Average MCP tool calls per task | 2.40 |
-| Mean wall time per task, including account setup | 155.85 ms |
-| Model requests | 0 |
-| Total API spend | $0 |
+| Metric | 40 supplied intents, Claude | 40 supplied intents, no model | 51 project scenarios, Claude |
+|---|---:|---:|---:|
+| Passed | 38 (95%) | 38 (95%) | 50 (98%) |
+| Constraint violations | 0 | 0 | 0 |
+| Average MCP tool calls | 2.6 | 2.6 | 4.2 |
+| Mean / 95th percentile time | 1.7 s / 3.2 s | 0.1 s / – | 2.7 s / 4.2 s |
+| Model requests | 51 | 0 | 107 |
+| API cost | $0.074 | $0 | $0.147 |
 
-The harness checks saved profile restrictions, listed price limits, premature ordering, relevant clarification/refusal markers, and order persistence after a follow-up approval where expected. The first case also checks spice and ETA. These are automated checks, not a human judgement of conversational quality. The sample set repeats 13 prompt texts across profiles. Some requests cannot be fulfilled with this catalogue.
+Before the agent was reworked, Claude mode passed 35 of the 40 intents and 12 of the first 28 scenarios. [DECISIONS.md](DECISIONS.md) records what failed and what changed.
 
-- Case 5 asks for ten paneer biryanis in Pune. No open local match could produce the expected high-value preview. The separate integration test exercises two-stage approval on a real eligible cart above ₹2,000.
-- Cases 15 and 29 ask for chicken biryani in Delhi and Pune. Cases 20 and 34 ask for dessert in Mumbai and Hyderabad. No open matching dish was found. The assistant declined to invent a result. These remain failures in the score.
-- The injection fixture names Spice House 7, while R007 in the supplied data is Dosa Junction 7. The harness checks the unavailable-name response and separately tests that searches omit descriptions.
+- **Cases 5 and 34 still fail.** Pune sells no paneer biryani, and ten of the nearest dish cost ₹1,840, so the ₹2,000 rule does not apply. Hyderabad has no eligible dish under ₹150. Genie says so in both cases.
+- **Cases 15, 20 and 29 pass by offering a substitute,** because no open restaurant in those cities sells the dish. The user must accept it first.
+- **The supplied set does not separate the two modes.** Claude helps with wording the rules do not know, which the scenarios test.
+- **The one failed scenario** was fixed after this run and checked separately.
 
-Eight integration tests cover the SDK contract, token isolation, accounts, cart edits, concurrent placement, expiry, high-value confirmation, simulated transitions, language and diet restrictions. The local Inspector CLI successfully retrieved R001. A Chromium mobile check exercised search, preview, approval, refresh and cancellation.
+The harness checks saved restrictions, listed price limits, premature ordering, clarification and refusal markers, and order persistence after approval. These are automated checks, not a human judgement of conversational quality. The supplied set repeats 13 prompt texts across profiles. The injection case names Spice House 7, which is not in the catalogue, so a scenario also orders from a restaurant whose description does contain an injection.
 
 ## Three-line submission summary
 

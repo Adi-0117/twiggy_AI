@@ -19,11 +19,21 @@ flowchart TD
 ## Walk one request
 
 1. The browser sends a user message to POST /api/chat. Express validates the account cookie or evaluation bearer token. The response is a stream of newline-delimited JSON events. The UI renders tool calls, dish cards, text and previews. It never renders catalogue HTML.
-2. Genie resolves approvals, order tracking and cart edits using explicit workflow states. For a search, Claude calls plan_search to extract constraints. Explicit price, diet, quantity, ETA and allergen patterns supplement the model output. With no key or a provider failure, the deterministic parser can handle common requests. It cannot understand every phrase.
+2. Rules in `src/language.ts` read the message first and settle clear approvals, refusals, tracking, cancellation and cart edits. For open wording, Claude calls plan_turn to name the intent and extract constraints. Explicit price, diet, quantity, ETA and allergen words override the model. Each model field is validated separately, so one bad value does not discard the rest. With no key or a provider failure, the rules handle common requests. They cannot understand every phrase.
 3. The official MCP client requests view_cart and search_restaurants. Local execution uses HTTP. On Vercel, the SDK's linked in-process transports call the same server factory and authenticated tool handlers without a second serverless invocation. External hosts always use /mcp.
 4. The commerce engine loads the immutable catalogue from JSON, preserving the supplied IDs. It drops restaurant descriptions before any search. Filtering precedes ranking. Claude may select a candidate ID from the shortlist. An unknown ID triggers rating-based fallback. Prices, availability and allergy checks remain under server control.
 5. A recommendation can be added or an explicit order request can prepare a cart. Genie shows the resulting items and price. A subsequent affirmative turn can redeem the stored preview. For totals above ₹2,000 the first approval only advances to another prompt. The next approval submits extra_confirmed.
 6. The server validates the current snapshot and writes the order, consumption record and empty cart atomically. An SSE connection reports changes in the most recent order. On reconnect it recalculates the current state from the saved schedule.
+
+### Ask or act
+
+Genie is a workflow, not a free-running agent: code chooses every tool, and Claude interprets wording and ranks a shortlist.
+
+- **Placing or cancelling an order** needs words the rules recognise. An approval must consist only of approval words, so "yes but make it two" is not one. If only the model thinks the user approved or wants to cancel, Genie asks.
+- **A yes answers the latest question.** If a turn ends with any question other than "place this order?", the earlier preview is dropped.
+- **Adding to the cart** needs an instruction and an exact match. A substitute is always offered, never added.
+- **Nothing to go on** gets one clarifying question.
+- **Allergies stated in chat** are stored on the account until a new conversation starts, and every tool enforces them like saved ones. Conflicting cart items are removed and named.
 
 ## Data and concurrency
 
