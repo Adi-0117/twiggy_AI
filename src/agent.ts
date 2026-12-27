@@ -80,7 +80,8 @@ export async function chat(token:string,text:string,s:any,emit:any){
    return say('Your order is '+o.status.toLowerCase().replaceAll('_',' ')+'.')
   }
   if(/^(preview|checkout|check out|place order|place my order|order now)$/.test(n))return await preview()
-  const cart=await call('view_cart')
+  if(s.pending)await change(token,u=>{delete u.pending;return true})
+ const cart=await call('view_cart')
   const edit=n.match(/^(?:make (?:it|that)|change (?:it|quantity) to) (two|one|three|four|\d+)/)
   const swap=/swap|replace|less spicy|milder/.test(n)
   if(edit||swap||/^remove/.test(n)){
@@ -116,8 +117,15 @@ export async function chat(token:string,text:string,s:any,emit:any){
    await call('add_to_cart',{dish_id:s.context.pick,quantity:s.context.quantity||1});return await preview()
   }
   const {quantity,filters:f,clarify}=await interpret(text,s,emit)
+ if(cart.items.length){
+ f.exclude=[...new Set([...f.exclude,...s.context.exclude||[]])]
+ f.veg=f.veg||s.context.veg;f.jain=f.jain||s.context.jain
+ f.max_price=f.max_price||s.context.limit
+ f.max_eta=f.max_eta||s.context.max_eta
+ }
   if(clarify&&!f.query&&!f.cuisine&&!f.min_spice)return say(clarify)
-  const limit=Math.min(f.max_price||s.profile.budget,s.profile.budget)
+  if(f.max_price&&f.max_price>s.profile.budget)return say('Your profile limit is ₹'+s.profile.budget+'. Please change it in Preferences first.')
+ const limit=Math.min(f.max_price||s.profile.budget,s.profile.budget)
   if(!f.query&&!f.cuisine&&!f.min_spice&&!f.max_price&&!f.veg&&!f.jain&&!f.exclude.length&&!f.max_eta)return say('What kind of food would you like?')
   if(limit<=cart.total)return say('Your cart already reaches the budget. Edit your cart or update your limit?')
   const result=await call('search_restaurants',{...f,max_price:(limit-cart.total)/quantity})

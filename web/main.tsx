@@ -57,7 +57,7 @@ function App(){
  })
  wait(false)
  }
- function tool(name:string,args:any){guard(async()=>{await ready();await api('tools/'+name,args);await refresh();if(innerWidth<850)open('Cart')})}
+ function tool(name:string,args:any){guard(async()=>{await ready();await api('tools/'+name,args);await refresh();if(innerWidth<850&&name!=='cancel_order')open('Cart')})}
  function mic(){const Speech=(window as any).SpeechRecognition||(window as any).webkitSpeechRecognition;if(!Speech)return err('Voice input requires a browser with speech recognition.')
  const rec=new Speech();rec.lang='en-IN';rec.onresult=(e:any)=>input(e.results[0][0].transcript);rec.onerror=()=>err('Check microphone permission or type your request.');rec.onend=()=>hearing(false);rec.start();hearing(true)}
  function save(e:any){
@@ -77,7 +77,7 @@ function App(){
  return <>
  <header><div className="brand"><Logo/>twiggy</div><button className="loc" onClick={()=>open('Preferences')}><MapPin size={17}/>{p.city}<ChevronDown size={15}/></button><div className="fill"/><button title="Order history" onClick={()=>open('Orders')}><History size={19}/><span>Orders</span></button><button className="mobile" onClick={()=>open('Cart')}><ShoppingBag size={19}/>{c.items.length}</button><button className="account" onClick={()=>open(me.guest===false?'Preferences':'Sign in')}><UserRound size={17}/>{me.guest===false?'Profile':'Sign in'}</button></header>
  <main><section><nav><b><Sparkles size={18}/> Genie</b><small>{me.claude?'Claude':me.guest==null?'Food assistant':'Local search'}</small><div className="fill"/>{chat.length>0&&<button title="New conversation" onClick={()=>guard(async()=>{await api('reset-chat',{});messages([]);await refresh()})}><MessageCirclePlus size={19}/></button>}<button title="Read replies aloud" onClick={()=>{sound(!voice);if(voice)window.speechSynthesis?.cancel()}}>{voice?<Volume2 size={18}/>:<VolumeX size={18}/>}</button></nav>
- <article>{!chat.length?<div className="welcome"><div className="sun">✳</div><h1>What are you <em>craving?</em></h1><p>I’m Genie. Tell me your mood, budget, or favourite dish.</p>
+ <article>{!chat.length?<div className="welcome"><div className="sun">✳︎</div><h1>What are you <em>craving?</em></h1><p>I’m Genie. Tell me your mood, budget, or favourite dish.</p>
  <div className="grid">{cats.slice(0,4).map((name,i)=><button key={name} onClick={()=>send('Show me '+name+' options')}><Food index={i}/><b>{name}<ArrowUpRight size={16}/></b></button>)}</div>
  <div className="pills">{['Spicy under ₹300','A light lunch','Dessert under ₹150'].map((v,i)=><button key={v} onClick={()=>send(v)}>{i===0?<Flame size={16}/>:i===1?<Leaf size={16}/>:<Star size={16}/>}{v}</button>)}</div></div>:chat.map((m,i)=><div className="turn" key={i}><div className="question">{m.q}</div><b className="gen"><Sparkles size={16}/> Genie</b>
  {!!m.tools.length&&<details><summary>{m.tools.length} tool calls · {m.tools.map((t:any)=>t.tool.replaceAll('_',' ')).join(' → ')}</summary>{m.tools.map((t:any,j:number)=><pre key={j}>{t.tool} {JSON.stringify(t.args)}</pre>)}</details>}

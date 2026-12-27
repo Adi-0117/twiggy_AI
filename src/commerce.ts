@@ -59,6 +59,9 @@ export const specs:Record<string,[string,z.ZodRawShape,z.ZodRawShape]>={
  cancel_order:['Cancel before preparation begins.',{order_id:id},{order_id:id,status:id}]
 }
 for(const k of ['add_to_cart','edit_cart','view_cart','preview_order'])Object.assign(specs[k][2],{items:z.array(z.object({id,name:id,quantity:qty,price:z.number()}).passthrough()),total:z.number(),revision:z.number(),eta_minutes:z.number()})
+const orderFields={items:z.array(z.object({id,name:id,price:z.number(),quantity:qty}).passthrough()),total:z.number(),placed_at:z.number(),duration:z.number(),address:id,confirmation_id:id,revision:z.number(),eta_minutes:z.number(),cancelled_at:z.number().optional()}
+for(const key of ['track_order','cancel_order'])Object.assign(specs[key][2],orderFields)
+Object.assign(specs.place_order[2],z.object(orderFields).partial().shape,{message:z.string().optional()})
 export async function run(token:string,name:string,args:any):Promise<any>{
  if(!Object.hasOwn(specs,name))throw new Problem('Unknown tool')
  const a:any=z.object(specs[name][1]).strict().parse(args)
@@ -78,6 +81,10 @@ export async function run(token:string,name:string,args:any):Promise<any>{
    }
    reset(s)
    const c=cart(s)
+   if(s.context.limit&&a.quantity){
+    check(c.total<=s.context.limit,'Above your current request limit. Start a new search to change it.')
+    check(c.items.every((d:any)=>!s.context.exclude?.some((x:string)=>d.allergens.includes(x))&&(!s.context.veg||d.veg_type==='veg')&&(!s.context.jain||d.jain_friendly)&&(!s.context.max_eta||d.eta_minutes<=s.context.max_eta)),'Cart conflicts with your current request.')
+   }
    check(c.total<=s.profile.budget,'Above your ₹'+s.profile.budget+' budget. Review your profile limit first.'+(c.total>2000?' Orders above ₹2,000 also require a second approval.':''))
    return c
   }
