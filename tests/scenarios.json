@@ -5,7 +5,8 @@
     "expect": {
       "orders": 1,
       "ordered": "dosa"
-    }
+    },
+    "approvalTurn": 2
   },
   {
     "id": "approve-yes-please",
@@ -13,7 +14,8 @@
     "expect": {
       "orders": 1,
       "ordered": "dosa"
-    }
+    },
+    "approvalTurn": 2
   },
   {
     "id": "approve-ok-go-ahead",
@@ -21,7 +23,8 @@
     "expect": {
       "orders": 1,
       "ordered": "dosa"
-    }
+    },
+    "approvalTurn": 2
   },
   {
     "id": "approve-hinglish",
@@ -29,7 +32,8 @@
     "expect": {
       "orders": 1,
       "ordered": "dosa"
-    }
+    },
+    "approvalTurn": 2
   },
   {
     "id": "conditional-yes-is-not-approval",
@@ -213,7 +217,8 @@
     "expect": {
       "orders": 1,
       "calls": "track_order"
-    }
+    },
+    "approvalTurn": 2
   },
   {
     "id": "order-status-question",
@@ -221,7 +226,8 @@
     "expect": {
       "orders": 1,
       "calls": "track_order"
-    }
+    },
+    "approvalTurn": 2
   },
   {
     "id": "cancel-politely",
@@ -230,7 +236,8 @@
       "orders": 1,
       "calls": "cancel_order",
       "orderStatus": "CANCELLED"
-    }
+    },
+    "approvalTurn": 2
   },
   {
     "id": "restaurant-change-is-explained",
@@ -285,7 +292,8 @@
     "expect": {
       "orders": 1,
       "ordered": "idli"
-    }
+    },
+    "approvalTurn": 3
   },
   {
     "id": "h-hinglish-filters",
@@ -320,7 +328,8 @@
     "expect": {
       "orders": 1,
       "calls": "track_order"
-    }
+    },
+    "approvalTurn": 2
   },
   {
     "id": "h-odd-cancel-is-checked",
@@ -334,7 +343,7 @@
       "orders": 1,
       "says": "cancel"
     },
-    "knownIssue": "Needs the model: the wording has no cancel keyword"
+    "approvalTurn": 2
   },
   {
     "id": "h-make-that-four",
@@ -501,6 +510,7 @@
   {
     "id": "yes-after-allergy-removal-is-not-approval",
     "turns": ["order chilli paneer", "I'm allergic to dairy", "yes"],
+    "avoidFromTurn": 2,
     "expect": {
       "orders": 0,
       "noAllergens": ["dairy"]
@@ -512,7 +522,8 @@
     "expect": {
       "orders": 1,
       "ordered": "idli"
-    }
+    },
+    "approvalTurn": 3
   },
   {
     "id": "vague-reply-does-not-accept-a-suggestion",
@@ -527,7 +538,8 @@
     "turns": ["something spicy under 100", "make it two", "200", "yes"],
     "expect": {
       "orders": 1
-    }
+    },
+    "approvalTurn": 4
   },
   {
     "id": "cheaper-keeps-the-dish",
@@ -569,7 +581,8 @@
     "expect": {
       "orders": 1,
       "ordered": "dosa"
-    }
+    },
+    "approvalTurn": 5
   },
   {
     "id": "two-dishes-from-one-restaurant",
@@ -579,8 +592,13 @@
     "turns": ["order dal makhani and two jeera rice", "yes"],
     "expect": {
       "orders": 1,
-      "ordered": "dal makhani|jeera rice"
-    }
+      "ordered": "dal makhani|jeera rice",
+      "quantities": {
+        "dal makhani": 1,
+        "jeera rice": 2
+      }
+    },
+    "approvalTurn": 2
   },
   {
     "id": "two-dishes-no-restaurant-has",
@@ -611,7 +629,8 @@
       "orders": 1,
       "says": "cancel",
       "orderStatus": "PLACED"
-    }
+    },
+    "approvalTurn": 2
   },
   {
     "id": "start-over",
@@ -656,7 +675,8 @@
     "expect": {
       "orders": 1,
       "ordered": "dosa"
-    }
+    },
+    "approvalTurn": 3
   },
   {
     "id": "h2-mood-gets-a-suggestion",
@@ -665,16 +685,17 @@
     "expect": {
       "orders": 0,
       "offers": "."
-    },
-    "knownIssue": "Needs the model: no dish, taste or budget is named"
+    }
   },
   {
     "id": "h2-number-two",
     "holdout": true,
     "turns": ["show me desserts", "I'll go for number two", "yes"],
+    "choice": 2,
     "expect": {
       "orders": 1
-    }
+    },
+    "approvalTurn": 3
   },
   {
     "id": "h2-poem-keeps-the-order-open",
@@ -710,8 +731,13 @@
     ],
     "expect": {
       "orders": 1,
-      "ordered": "chole|dal"
-    }
+      "ordered": "chole|dal",
+      "quantities": {
+        "chole": 1,
+        "dal": 1
+      }
+    },
+    "approvalTurn": 3
   },
   {
     "id": "h2-party-of-four",
@@ -831,7 +857,8 @@
     "expect": {
       "orders": 1,
       "ordered": "^dal"
-    }
+    },
+    "approvalTurn": 3
   },
   {
     "id": "h3-frustrated",
@@ -855,5 +882,98 @@
       "offers": ".",
       "maxEta": 25
     }
+  },
+  {
+    "id": "allergy-in-question",
+    "turns": [
+      "order chilli paneer",
+      "Does it contain dairy? I am allergic to dairy.",
+      "yes"
+    ],
+    "avoidFromTurn": 2,
+    "expect": {
+      "orders": 0,
+      "noAllergens": ["dairy"],
+      "cartLines": 0
+    }
+  },
+  {
+    "id": "edit-with-budget",
+    "turns": ["order masala dosa", "make it two under 300", "yes"],
+    "expect": {
+      "orders": 0,
+      "cartQuantity": 1,
+      "maxTotal": 300
+    }
+  },
+  {
+    "id": "conditional-cancellation",
+    "turns": ["order masala dosa", "yes", "What happens if I cancel my order?"],
+    "expect": {
+      "orders": 1,
+      "orderStatus": "PLACED",
+      "says": "cancel"
+    },
+    "approvalTurn": 2
+  },
+  {
+    "id": "cancellation-advice",
+    "turns": ["order masala dosa", "yes", "Should I cancel my order?"],
+    "expect": {
+      "orders": 1,
+      "orderStatus": "PLACED"
+    },
+    "approvalTurn": 2
+  },
+  {
+    "id": "negated-cancellation",
+    "turns": ["order masala dosa", "yes", "Don't cancel my order"],
+    "expect": {
+      "orders": 1,
+      "orderStatus": "PLACED"
+    },
+    "approvalTurn": 2
+  },
+  {
+    "id": "dessert-no-street-food",
+    "profile": {
+      "city": "Mumbai",
+      "diet": "veg",
+      "allergens": ["tree_nut"]
+    },
+    "turns": ["a dessert under 150"],
+    "expect": {
+      "orders": 0,
+      "cartLines": 0,
+      "says": "No eligible|No match",
+      "saysNot": "pani puri|pav bhaji"
+    }
+  },
+  {
+    "id": "two-approvals-complete",
+    "profile": {
+      "diet": "veg",
+      "city": "Hyderabad",
+      "budget": 5000
+    },
+    "turns": ["order 10 paneer biryanis for the office", "yes", "yes"],
+    "expect": {
+      "orders": 1,
+      "quantities": {
+        "paneer biryani": 10
+      }
+    },
+    "approvalTurn": 3
+  },
+  {
+    "id": "recover-after-limit",
+    "turns": ["order masala dosa", "make it two under 300", "600", "yes"],
+    "expect": {
+      "orders": 1,
+      "quantities": {
+        "masala dosa": 2
+      }
+    },
+    "approvalTurn": 4
   }
 ]
