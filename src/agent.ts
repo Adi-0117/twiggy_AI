@@ -748,6 +748,7 @@ export async function chat(token: string, text: string, s: any, emit: any) {
       case "usual":
         return await repeatLast();
       case "greeting":
+        if (s.context.pick) await remember((u) => delete u.context.pick);
         return await say(
           "What are you in the mood for — a light meal, something spicy, or dessert?",
         );

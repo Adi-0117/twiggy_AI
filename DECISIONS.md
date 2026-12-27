@@ -2,6 +2,11 @@
 
 Significant changes, newest first: what was found, what changed and why.
 
+## 2026-12-27 · Fixes from the first check of the live site
+
+- **Order tracking could freeze.** During one live order the page still showed ACCEPTED after PREPARING was due. The server stream was correct, and a second live order updated on time. The page reopened its stream at every status change, and browsers do not retry a stream that gets an error response. Making one reopen fail reproduced a permanent freeze, so this is the likely cause, though the original event was not captured. The page now keeps one stream per order and retries after an error. With the first two connections forced to fail, it recovered and showed every status.
+- **A vague reply accepted a suggestion.** After Genie suggested a dish, "something nice" was read by the model as a yes and the dish went into the cart. No order was placed. Vague phrases now always get the clarifying question and drop the old suggestion.
+
 ## 2026-12-27 · Close the HTTP and session gaps
 
 Each fault was reproduced by a failing test before it was fixed.
