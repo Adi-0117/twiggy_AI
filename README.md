@@ -2,6 +2,8 @@
 
 A six-city food ordering simulator with a browser agent and a remote MCP server. Try “order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I am vegetarian” in Bengaluru. Review the cart, change the quantity, then confirm. No money changes hands.
 
+[Live Genie](https://twiggy-ai-lime.vercel.app) · [Health and configured services](https://twiggy-ai-lime.vercel.app/health) · MCP endpoint `https://twiggy-ai-lime.vercel.app/mcp` (POST with bearer token)
+
 ## Quick start on Windows
 
 Use Node.js 24.x and npm. In a VS Code PowerShell terminal run
