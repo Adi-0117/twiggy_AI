@@ -2,6 +2,16 @@
 
 Significant changes, newest first: what was found, what changed and why.
 
+## 2026-12-27 · Checkout, conversations and stricter grading
+
+- A question containing a new allergy could preserve a conflicting preview. Process explicit exclusions first, remove conflicts and invalidate the old approval. Keep the original question intent even when removal empties the cart.
+- “Make it two under 300” could carry forward a larger limit. Edits now apply the new limits and the commerce engine checks them again at preview and placement.
+- “Should I cancel my order?” cancelled the latest order. Only direct cancellation phrases can call the tool. Advice and hypothetical questions leave it in place.
+- The profile accepted a 200-character address but the tool output stopped at 100. Sharing one schema prevents an output validation failure after checkout.
+- A stale browser tab could approve another tab’s cart. Browser approval includes the preview ID and the high-value approval stage.
+- A category miss could produce an unrelated bestseller. Fallback searches use related dish terms or the same cuisine. The evaluator now distinguishes exact fulfilment, clarification, alternatives and refusals. A substitute counts only where the expectation allows it. Historical scores below used the earlier grader.
+- Order rows now have a database uniqueness constraint on the confirmation. Tests on both databases force a duplicate insert and verify that even the accompanying account update rolls back.
+
 ## 2026-12-27 · Follow a conversation, not just a request
 
 ### What was wrong

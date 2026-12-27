@@ -1,0 +1,44 @@
+name: Twiggy checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: twiggy_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: node tests/storage.ts
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:twiggy_ci@127.0.0.1:5432/postgres
+      - run: node tests/storage.ts
+        env:
+          DB_FILE: test.sqlite
+      - run: node tests/eval.ts --out intents.json
+      - run: node tests/eval.ts --set scenarios --out scenarios.json
+      - run: node tests/compare.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-reports
+          path: |
+            intents.json
+            scenarios.json

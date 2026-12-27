@@ -1,3 +1,4 @@
+import { Trace, type Turn } from "./Trace.tsx";
 import React, { useState as state, useEffect as effect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -84,7 +85,7 @@ function App() {
     }),
     [modal, open] = state(""),
     [text, input] = state(""),
-    [chat, messages] = state<any[]>([]),
+    [chat, messages] = state<Turn[]>([]),
     [busy, wait] = state(false),
     [error, err] = state(""),
     [voice, sound] = state(false),
@@ -95,8 +96,25 @@ function App() {
   const p = me.profile,
     c = me.cart,
     o = me.orders[0];
-  async function refresh() {
+  async function refresh(restore = false) {
     const u = await api("me");
+    if (restore) {
+      const restored: Turn[] = (u.history || []).map(
+        ({ user, genie }: { user: string; genie: string }) => ({
+          q: user,
+          body: genie,
+          tools: [],
+        }),
+      );
+      if (u.pending)
+        restored.push({
+          q: "",
+          body: "Current cart awaiting approval",
+          tools: [],
+          preview: u.pending,
+        });
+      messages(restored);
+    }
     set(u);
     setActive(u.orders[0]);
     return u;
@@ -121,7 +139,7 @@ function App() {
     }
   }
   effect(() => {
-    refresh().catch(() => {});
+    refresh(true).catch(() => {});
   }, []);
   effect(() => {
     end.current?.scrollIntoView({ block: "end" });
@@ -155,7 +173,7 @@ function App() {
     wait(true);
     input("");
     open("");
-    const reply: any = { q, body: "", tools: [] };
+    const reply: Turn = { q, body: "", tools: [] };
     const update = () => messages([...chat, { ...reply }]);
     update();
     await guard(async () => {
@@ -163,7 +181,11 @@ function App() {
       const r = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: q }),
+        body: JSON.stringify({
+          text: q,
+          confirmation_id: me.pending?.confirmation_id ?? null,
+          second: !!me.pending?.second,
+        }),
       });
       if (!r.ok) throw Error("Please sign in or refresh the page.");
       const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
@@ -177,6 +199,9 @@ function App() {
         for (const line of lines) {
           const v = JSON.parse(line);
           if (v.tool) reply.tools.push(v);
+          if (v.result && reply.tools.length)
+            reply.tools[reply.tools.length - 1].result = v.result;
+          if (v.rationale) reply.rationale = v.rationale;
           if (v.text) reply.body += v.text;
           if (v.notice) reply.notice = v.notice;
           if (v.dishes) reply.dishes = v.dishes;
@@ -225,8 +250,7 @@ function App() {
         await api("profile", data, "PUT");
       } else
         await api("auth/" + (modal === "Sign in" ? "login" : "signup"), data);
-      await refresh();
-      messages([]);
+      await refresh(true);
       open("");
     });
   }
@@ -380,6 +404,7 @@ function App() {
             <div className="fill" />
             {chat.length > 0 && (
               <button
+                disabled={busy}
                 title="New conversation"
                 onClick={() =>
                   guard(async () => {
@@ -446,34 +471,26 @@ function App() {
             ) : (
               chat.map((m, i) => (
                 <div className="turn" key={i}>
-                  <div className="question">{m.q}</div>
+                  {m.q && <div className="question">{m.q}</div>}
                   <b className="gen">
                     <Sparkles size={16} /> Genie
                   </b>
-                  {!!m.tools.length && (
-                    <details>
-                      <summary>
-                        {m.tools.length} tool calls ·{" "}
-                        {m.tools
-                          .map((t: any) => t.tool.replaceAll("_", " "))
-                          .join(" → ")}
-                      </summary>
-                      {m.tools.map((t: any, j: number) => (
-                        <pre key={j}>
-                          {t.tool} {JSON.stringify(t.args)}
-                        </pre>
-                      ))}
-                    </details>
-                  )}
+                  <Trace tools={m.tools} />
                   {m.notice && <small>{m.notice}</small>}
                   <div className="body">
                     {m.body || (busy ? "Checking…" : "")}
                   </div>
-                  {m.dishes?.map((d: any) => (
+                  {m.rationale && (
+                    <div className="match">
+                      <Check size={15} />
+                      <span>{m.rationale}</span>
+                    </div>
+                  )}
+                  {m.dishes?.map((d, index) => (
                     <div className="dish" key={d.id}>
                       <div className="fill">
                         <b>
-                          {d.name} · ₹{d.price}
+                          {index + 1}. {d.name} · ₹{d.price}
                         </b>
                         <p>
                           {d.restaurant} · ★ {d.rating} · {d.eta_minutes} min
@@ -532,6 +549,7 @@ function App() {
                 ref={entry}
                 value={text}
                 onChange={(e) => input(e.target.value)}
+                maxLength={800}
                 placeholder={
                   listen ? "Listening…" : "Ask Genie for anything to eat…"
                 }
@@ -630,6 +648,7 @@ function App() {
                     </label>
                     <input
                       name="address"
+                      maxLength={200}
                       defaultValue={p.address}
                       placeholder="Delivery address (city centre if empty)"
                     />

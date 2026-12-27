@@ -1,12 +1,16 @@
+import { cuisineFor, explain } from "./recommendations.ts";
 import { rankEligible } from "./rank.ts";
 import { toolsFor } from "./mcp.ts";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { z } from "zod";
-import { account, change, Problem, allergies } from "./store.ts";
+import { plan, filtersFrom, shown, type Plan } from "./planner.ts";
+export { readPlan } from "./planner.ts";
+import type { AgentEvent, AccountState } from "./domain.ts";
+import { tracedCall } from "./trace.ts";
+import { account, change } from "./store.ts";
 import { avoid, dishById, restaurants, status } from "./commerce.ts";
-import { askModel, modelEnabled } from "./model.ts";
+
 import * as lang from "./language.ts";
 export async function connect(
   token: string,
@@ -21,157 +25,6 @@ export async function connect(
   return client;
 }
 
-const cuisines = [...new Set(restaurants.map((r) => r.cuisine as string))];
-const intents = [
-  "search",
-  "order",
-  "approve",
-  "decline",
-  "change_quantity",
-  "swap",
-  "remove",
-  "checkout",
-  "track",
-  "cancel_order",
-  "repeat_last_order",
-  "question",
-  "refine",
-  "choose",
-  "unsupported",
-  "chat",
-  "other",
-] as const;
-// Checked one field at a time: a bad value loses that field, not the plan.
-const planFields = {
-  intent: z.enum(intents),
-  query: z.string().max(70),
-  cuisine: z.string().refine((c) => cuisines.includes(c)),
-  quantity: z.number().int().min(1).max(100),
-  max_price: z.number().positive(),
-  max_eta: z.number().positive(),
-  min_spice: z.number().int().min(1).max(5),
-  max_spice: z.number().int().min(1).max(5),
-  veg: z.boolean(),
-  jain: z.boolean(),
-  cart_item: z.string().max(70),
-  change: z.enum(["cheaper", "faster", "spicier", "milder", "different"]),
-  choice: z.number().int().min(1).max(3),
-  note: z.string(),
-  clarify: z.string(),
-};
-type Plan = {
-  [K in keyof typeof planFields]?: z.infer<(typeof planFields)[K]>;
-} & {
-  exclude: string[];
-};
-export function readPlan(input: Record<string, unknown>): Plan {
-  const plan: any = { exclude: [] };
-  for (const [key, schema] of Object.entries(planFields)) {
-    const r = schema.safeParse(input[key]);
-    if (r.success) plan[key] = r.data;
-  }
-  for (const a of Array.isArray(input.exclude) ? input.exclude : []) {
-    const r = allergies.safeParse([a]);
-    if (r.success) plan.exclude.push(...r.data);
-  }
-  // Keep one short question, whatever else the model wrote around it.
-  if (plan.clarify)
-    plan.clarify = plan.clarify
-      .match(/[^.!?\n]+\?/)?.[0]
-      .trim()
-      .slice(0, 200);
-  return plan;
-}
-const SYSTEM =
-  "You interpret messages for Twiggy, a food ordering chat. Pick the intent of the request, given the state. Convert English or Hinglish to English catalogue filters." +
-  " order means put this food in the cart now; search means show or suggest. approve or decline answer the question Genie is waiting on. change_quantity, swap and remove act on the cart. question asks about a dish already shown or in the cart." +
-  " If they dislike the suggestion, use refine with change different; decline means they want to stop." +
-  " exclude is only for food the user says they cannot or will not eat, never a guess from taste or mood." +
-  " query is only specific dish keywords or an exact restaurant name; omit it for general requests. Never pass a time as max_price. Use cuisine for a category. exclude lists every allergen the user avoids." +
-  " refine adjusts the previous request or suggestion and keeps its dish: set change, or only the new limit. choose picks one of the numbered shown dishes: set choice." +
-  " unsupported is a food request outside these tools, such as payment, coupons or custom cooking. chat is only small talk or a topic unrelated to food." +
-  " A mood, hunger, weather, health or occasion is search, never chat: choose fitting filters instead of asking. Use recent to resolve words like it, that or same." +
-  " note is one short warm sentence reacting to what the user said, for a mood, occasion or chat only: no questions, facts, prices, promises or order status. If unrelated to food, it kindly says you only help with food." +
-  " For swap, query and max_spice describe the replacement and cart_item names the dish to change." +
-  " clarify is one short question, only if the request gives no useful direction. You cannot place, cancel or approve orders.";
-const TOOL = {
-  name: "plan_turn",
-  description: "Report the intent and the search constraints",
-  input_schema: {
-    type: "object" as const,
-    properties: {
-      intent: { type: "string", enum: [...intents] },
-      query: { type: "string" },
-      cuisine: { type: "string", enum: cuisines },
-      quantity: { type: "integer" },
-      max_price: { type: "number" },
-      max_eta: { type: "integer" },
-      min_spice: { type: "integer" },
-      max_spice: { type: "integer" },
-      veg: { type: "boolean" },
-      jain: { type: "boolean" },
-      exclude: {
-        type: "array",
-        items: {
-          type: "string",
-          enum: [
-            "peanut",
-            "soy",
-            "gluten",
-            "dairy",
-            "tree_nut",
-            "egg",
-            "shellfish",
-          ],
-        },
-      },
-      cart_item: { type: "string" },
-      change: {
-        type: "string",
-        enum: ["cheaper", "faster", "spicier", "milder", "different"],
-      },
-      choice: { type: "integer" },
-      note: { type: "string" },
-      clarify: { type: "string" },
-    },
-    required: ["intent"],
-  },
-};
-async function plan(text: string, s: any, emit: any): Promise<Plan> {
-  if (!modelEnabled()) return { exclude: [] };
-  const input = await askModel(
-    {
-      system: SYSTEM,
-      tool: TOOL,
-      content: {
-        state: {
-          waiting_for: s.pending
-            ? "approval to place the order"
-            : s.context.pick
-              ? "approval to add the suggestion"
-              : "nothing",
-          suggested: dishById(s.context.pick)?.name,
-          shown: shown(s).map(
-            (d, i) =>
-              `${i + 1}. ${d.name}, ₹${d.price}, ${d.eta_minutes} min, spice ${d.spice_level}/5`,
-          ),
-          cart: s.cart.map((i: any) => dishById(i.dish_id)?.name),
-          has_past_order: s.orders.length > 0,
-          recent: s.talk,
-        },
-        request: text,
-      },
-      max_tokens: 400,
-      timeout: 12000,
-    },
-    emit,
-    "Claude unavailable · using local search",
-  );
-  return readPlan(input || {});
-}
-// The dishes on screen, in the order the user sees them.
-const shown = (s: any): any[] =>
-  (s.context.shown || []).map((d: any) => ({ ...dishById(d.id), ...d }));
 const facts = (d: any) =>
   `${rupees(d.price)}, ${d.eta_minutes} min, spice ${d.spice_level}/5, rated ${d.rating}`;
 const compareBy: Record<lang.Best, (a: any, b: any) => number> = {
@@ -182,55 +35,16 @@ const compareBy: Record<lang.Best, (a: any, b: any) => number> = {
   "top rated": (a, b) => b.rating - a.rating,
 };
 const baseName = (d: any) => d.name.replace(/ \(\w+\)$/, "");
-// Explicit words in the message win. The model fills in what the rules missed.
-function filtersFrom(text: string, p: Plan, avoids: string[]) {
-  const r = lang.readRequest(text),
-    guess = lang.cleanQuery(p.query);
-  // "Chikn biryani": the model may read more of the dish name than the rules.
-  const fuller =
-    r.dish && guess.dish?.split(" ").length! > r.dish.split(" ").length
-      ? r.dish.split(" ").every((w) => guess.dish!.split(" ").includes(w))
-      : false;
-  const place = r.place || guess.place,
-    dish = fuller ? guess.dish : r.dish || (r.unsold ? undefined : guess.dish),
-    // Report a dish as unavailable only if the user asked for it, not when the
-    // model described a mood. An emoji has no words to compare.
-    said = (w: string) =>
-      !/[a-z]/i.test(text) || lang.normalise(text).includes(w),
-    unsold =
-      r.unsold ||
-      (dish || place || !guess.unsold?.split(" ").every(said)
-        ? undefined
-        : guess.unsold);
-  return {
-    quantity: r.quantity || p.quantity || 1,
-    place,
-    dish,
-    unsold,
-    without: r.without,
-    noSweets: r.noSweets,
-    guessedCuisine: !r.cuisine,
-    best: r.best,
-    filters: {
-      query: [place, dish].filter(Boolean).join(" ") || undefined,
-      // A category the model inferred must not contradict a dish that was named.
-      cuisine: r.cuisine || (dish || place ? undefined : p.cuisine),
-      max_price: r.max_price || p.max_price,
-      max_eta: r.max_eta || p.max_eta,
-      min_spice: r.spicy ? 4 : r.mild ? undefined : p.min_spice,
-      max_spice: r.mild ? 2 : r.spicy ? undefined : p.max_spice,
-      veg: r.veg || (!r.saysNotVeg && p.veg) || undefined,
-      non_veg: r.wantsMeat || undefined,
-      jain: r.jain || p.jain || undefined,
-      exclude: avoids,
-    } as any,
-  };
-}
 const lowerFirst = (s: string) => s[0].toLowerCase() + s.slice(1);
 const rupees = (n: number) => "₹" + n;
 const list = (items: string[]) => items.join(", ").replace(/_/g, " ");
 
-export async function chat(token: string, text: string, s: any, emit: any) {
+export async function chat(
+  token: string,
+  text: string,
+  s: AccountState,
+  emit: (event: AgentEvent) => void,
+) {
   const client = process.env.VERCEL
     ? new Client({ name: "genie", version: "1.0.0" })
     : await connect(token);
@@ -244,15 +58,9 @@ export async function chat(token: string, text: string, s: any, emit: any) {
     spoken += text;
     for (const c of text.match(/.{1,28}(?:\s|$)|\S+/g) || []) emit({ text: c });
   };
-  async function call(name: string, args: any = {}) {
-    const clean = JSON.parse(JSON.stringify(args));
-    emit({ tool: name, args: name === "place_order" ? {} : clean });
-    const r: any = await client.callTool({ name, arguments: clean });
-    if (r.isError) throw new Problem(r.content[0].text);
-    return r.structuredContent;
-  }
+  const call = tracedCall(client, emit);
   // Saves conversation state and keeps the local copy in step.
-  const remember = (fn: (s: any) => void) =>
+  const remember = (fn: (s: AccountState) => void) =>
     change(token, (saved) => {
       fn(saved);
       s = saved;
@@ -260,7 +68,8 @@ export async function chat(token: string, text: string, s: any, emit: any) {
     });
   // "Yes" must answer the latest question. Unless this turn ends by asking for
   // approval, an earlier preview is dropped when the turn finishes.
-  const hadPreview = !!s.pending;
+  const original = s.pending?.confirmation_id;
+  const hadPreview = !!original;
   let asksApproval = false;
   const reload = async () => (s = (await account(token)).state);
 
@@ -280,6 +89,7 @@ export async function chat(token: string, text: string, s: any, emit: any) {
     );
   }
   async function approve() {
+    if (!s.pending) return preview();
     if (s.pending.expires_at < Date.now()) {
       await say("That preview expired, so here is a fresh one. ");
       return preview();
@@ -318,11 +128,11 @@ export async function chat(token: string, text: string, s: any, emit: any) {
     const also = s.context.also || [];
     // Check the total first, so that going over a limit leads to a question.
     const sum = (items: any[]) =>
-      items.reduce((n, i) => n + dishById(i.dish_id).price * i.quantity, 0);
+      items.reduce((n, i) => n + dishById(i.dish_id)!.price * i.quantity, 0);
     const total =
       sum([{ dish_id: pick, quantity }, ...also]) + (replace ? 0 : sum(s.cart));
     if (total > s.profile.budget) return overBudget(total);
-    if (total > s.context.limit)
+    if (total > (s.context.limit ?? s.profile.budget))
       return askLimit(total, { pick: true, quantity });
     if (replace)
       for (const i of s.cart)
@@ -343,7 +153,7 @@ export async function chat(token: string, text: string, s: any, emit: any) {
   async function askLimit(total: number, resume: any) {
     await remember((u) => (u.context.resume = resume));
     return say(
-      `That comes to ${rupees(total)}, above the ${rupees(s.context.limit)} you asked for. What new limit should I use?`,
+      `That comes to ${rupees(total)}, above the ${rupees(s.context.limit ?? s.profile.budget)} you asked for. What new limit should I use?`,
     );
   }
   // Returns to whatever was open, so that a side question never loses it and
@@ -388,7 +198,7 @@ export async function chat(token: string, text: string, s: any, emit: any) {
         : "You have no order to cancel.",
     );
   async function repeatLast() {
-    const prev = s.orders.find((o: any) => !o.cancelled_at) || s.orders[0];
+    const prev = s.orders.find((o) => !o.cancelled_at);
     if (!prev) return say("No past orders yet. What dish would you like?");
     const i = prev.items[0],
       menu = await call("get_menu", { restaurant_id: i.restaurant_id });
@@ -426,9 +236,14 @@ export async function chat(token: string, text: string, s: any, emit: any) {
   // Answers from catalogue fields only, and leaves any open preview in place.
   function answer(n: string) {
     asksApproval = hadPreview;
-    const items = s.cart.length
-      ? s.cart.map((i: any) => dishById(i.dish_id))
-      : [dishById(s.context.pick)].filter(Boolean);
+    const position = n.match(/\b(first|second|third)\b/)?.[1];
+    const selected =
+      position && shown(s)[["first", "second", "third"].indexOf(position)];
+    const items = selected
+      ? [selected]
+      : s.cart.length
+        ? s.cart.map((i: any) => dishById(i.dish_id))
+        : [dishById(s.context.pick)].filter(Boolean);
     if (!items.length) return say("Which dish do you mean?");
     const asked = lang.mentionedAllergens(n);
     const lines = asked.length
@@ -616,6 +431,25 @@ export async function chat(token: string, text: string, s: any, emit: any) {
     n: string,
     p: Plan,
   ) {
+    const parsed = lang.readRequest(n);
+    const price = parsed.max_price ?? p.max_price;
+    const eta = parsed.max_eta ?? p.max_eta;
+    const veg = parsed.veg || p.veg;
+    const jain = parsed.jain || p.jain;
+    if (price || eta || veg || jain) {
+      await remember((u) => {
+        if (price)
+          u.context.limit = u.context.max_price = Math.min(
+            price,
+            u.profile.budget,
+          );
+        if (eta) u.context.max_eta = eta;
+        if (veg) u.context.veg = true;
+        if (jain) u.context.jain = true;
+        delete u.context.resume;
+        delete u.pending;
+      });
+    }
     const cart = await call("view_cart");
     if (!cart.items.length) {
       const e = lang.editQuantity(n);
@@ -700,7 +534,7 @@ export async function chat(token: string, text: string, s: any, emit: any) {
     };
     if (total > cart.total && total > s.profile.budget)
       return overBudget(total);
-    if (total > cart.total && total > s.context.limit)
+    if (quantity && total > (s.context.limit ?? s.profile.budget))
       return askLimit(total, change);
     const c = await call("edit_cart", change);
     if (!c.items.length) return say("Your cart is empty.");
@@ -718,10 +552,11 @@ export async function chat(token: string, text: string, s: any, emit: any) {
       );
     const { resume } = s.context;
     await remember((u) => {
-      u.context.limit = limit;
+      u.context.limit = u.context.max_price = limit;
       delete u.context.resume;
     });
-    if (resume.pick) return addPick(resume.quantity);
+    if (!resume) return preview();
+    if ("pick" in resume) return addPick(resume.quantity);
     await call("edit_cart", resume);
     return preview();
   }
@@ -774,12 +609,12 @@ export async function chat(token: string, text: string, s: any, emit: any) {
       if (dish?.split(" ").some((w) => without.includes(w))) dish = undefined;
       f.query = [place, dish].filter(Boolean).join(" ") || undefined;
       if (wanted.quantity === 1) quantity = prev.quantity || 1;
-      for (const k of ["cuisine", "max_eta", "veg", "non_veg", "jain"])
+      for (const k of ["cuisine", "max_eta", "veg", "non_veg", "jain"] as const)
         f[k] ??= prev[k];
       f.max_price ??= prev.max_price;
       // A relative change replaces the earlier spice range.
       if (!f.min_spice && !f.max_spice && !/spicier|milder/.test(change || ""))
-        for (const k of ["min_spice", "max_spice"]) f[k] = prev[k];
+        for (const k of ["min_spice", "max_spice"] as const) f[k] = prev[k];
     }
     const base = refine
       ? shown(s).find((d) => d.id === prev.pick) || cart.items[0] || shown(s)[0]
@@ -793,6 +628,14 @@ export async function chat(token: string, text: string, s: any, emit: any) {
       f.min_spice = undefined;
     }
     f.exclude = [...new Set([...f.exclude, ...p.exclude, ...(s.avoid || [])])];
+    if (
+      !dish &&
+      !f.cuisine &&
+      /\b(?:comfort food|freezing outside|cold outside|rainy day|something warming)\b/.test(
+        n,
+      )
+    )
+      f.cuisine = "North Indian";
     const direction =
       f.query ||
       f.cuisine ||
@@ -851,12 +694,13 @@ export async function chat(token: string, text: string, s: any, emit: any) {
         ? []
         : lang.dishesIn(text);
     // The user has moved on, so an old "yes" must not match an old question.
-    if (s.pending || s.context.pick)
+    if (s.pending || s.context.pick || s.context.shown)
       await remember((u) => {
         delete u.pending;
         delete u.context.pick;
         delete u.context.replace;
         delete u.context.also;
+        delete u.context.shown;
         delete u.context.resume;
       });
 
@@ -887,7 +731,8 @@ export async function chat(token: string, text: string, s: any, emit: any) {
       const extra: any = { max_price: limit / quantity };
       if (base && change === "cheaper")
         extra.max_price = Math.min(extra.max_price, base.price - 1);
-      if (base && change === "faster") extra.max_eta = base.eta_minutes - 1;
+      if (base && change === "faster")
+        extra.max_eta = Math.min(f.max_eta ?? Infinity, base.eta_minutes - 1);
       if (
         f.min_spice > 5 ||
         f.max_spice < 0 ||
@@ -934,7 +779,12 @@ export async function chat(token: string, text: string, s: any, emit: any) {
           ...extra,
         };
       });
-      emit({ dishes: options.slice(0, 3) });
+      emit({
+        dishes: options.slice(0, 3),
+        rationale: extra.bundle
+          ? undefined
+          : explain(options[0], quantity, limit, f, s.profile),
+      });
       return options[0];
     };
 
@@ -957,6 +807,27 @@ export async function chat(token: string, text: string, s: any, emit: any) {
         return ask(
           `That’s everything I have${dish ? " for " + dish : " that fits"}. Would you like to try another dish or cuisine?`,
         );
+      if (
+        !change ||
+        base.price * quantity > limit ||
+        (f.max_eta && base.eta_minutes > f.max_eta) ||
+        (f.jain && !base.jain_friendly) ||
+        (f.veg && base.veg_type !== "veg")
+      ) {
+        await remember((u) => {
+          delete u.context.pick;
+          Object.assign(u.context, {
+            limit,
+            max_price: f.max_price,
+            max_eta: f.max_eta,
+            veg: f.veg,
+            jain: f.jain,
+          });
+        });
+        return ask(
+          "Nothing fits those restrictions. Would you like to try another dish?",
+        );
+      }
       const most = {
         cheaper: "cheapest",
         faster: "fastest",
@@ -1039,7 +910,7 @@ export async function chat(token: string, text: string, s: any, emit: any) {
       const cost = (set: any[]) =>
         set.reduce((n, d, i) => n + d.price * wanted[i].quantity, 0);
       const names = wanted.map((w) => w.dish).join(" and ");
-      const before = refine && dishById(prev.shown[0].id)?.restaurant_id;
+      const before = refine && dishById(prev.shown?.[0]?.id)?.restaurant_id;
       const current = sets.find((set) => set[0].restaurant_id === before);
       if (current) {
         const better = sets.filter((set) =>
@@ -1146,10 +1017,43 @@ export async function chat(token: string, text: string, s: any, emit: any) {
         // Try the end of the name first: "egg fried rice" → "fried rice" → "rice".
         const parts = dish?.split(" ") || [];
         const similar = [
+          ...(place && dish ? [dish] : []),
           ...parts.slice(1).map((_, i) => parts.slice(i + 1).join(" ")),
           ...parts.slice(0, -1).reverse(),
-          "",
         ];
+        if (!similar.length && !unsold && label) {
+          const category = f.cuisine || cuisineFor(dish);
+          const related = category
+            ? all.filter((d: any) => d.cuisine === category)
+            : [];
+          if (related.length) {
+            const lowest = cheapest(related);
+            if (lowest.price * quantity > limit)
+              return say(miss + why + overLimit(lowest));
+            const alternatives = related.filter(
+              (d: any) => d.price * quantity <= limit,
+            );
+            const candidate = await suggest(alternatives, {
+              dish: undefined,
+              query: undefined,
+              cuisine: category,
+              replace: !!cart.items.length,
+            });
+            return say(
+              miss +
+                why +
+                "Another " +
+                category +
+                " option is " +
+                candidate.name +
+                " for " +
+                rupees(candidate.price * quantity) +
+                (cart.items.length
+                  ? ". Start a new cart with it?"
+                  : ". Would you like that instead?"),
+            );
+          }
+        }
         for (const affordable of [true, false])
           for (const q of similar) {
             const found = all.filter(
@@ -1169,7 +1073,7 @@ export async function chat(token: string, text: string, s: any, emit: any) {
               !!from &&
               (from !== found[0].restaurant_id || /\binstead\b/.test(n));
             // Later follow-ups refine what was offered, not what is missing.
-            dish = q || undefined;
+            dish = q;
             place = undefined;
             f.query = dish;
             f.cuisine = undefined;
@@ -1182,7 +1086,7 @@ export async function chat(token: string, text: string, s: any, emit: any) {
                   : ` because no open restaurant in ${s.profile.city} has it within your limits. `),
             });
             return say(
-              `${miss}${why}${q ? "The closest I have is" : "Nothing here is similar, but a popular choice is"} ${d.name} from ${d.restaurant} for ${rupees(d.price)}. ${replace ? "Start a new cart with it?" : "Would you like that instead?"}`,
+              `${miss}${why}The closest I have is ${quantity > 1 ? quantity + " × " : ""}${d.name} from ${d.restaurant} for ${rupees(d.price * quantity)}. ${replace ? "Start a new cart with it?" : "Would you like that instead?"}`,
             );
           }
       }
@@ -1217,16 +1121,28 @@ export async function chat(token: string, text: string, s: any, emit: any) {
 
   try {
     let n = lang.normalise(text).replace(/[.!]+$/, "");
-    if (s.context.resume) {
+    const beforeSafety = { cart: s.cart.length > 0, pick: !!s.context.pick };
+    // Allergies are saved before anything is searched, added or kept.
+    let noted = "";
+    const note = async (found: string[]) => {
+      if (!found.length) return;
+      const { added, removed } = await avoid(token, found);
+      await reload();
+      if (added.length) noted = `I’ll avoid ${list(added)} in this chat. `;
+      if (removed.length)
+        noted += `I removed ${removed.join(", ")} from your cart. `;
+      if (noted) await say(noted);
+    };
+    await note(lang.avoided(n));
+
+    if (s.context.resume && !noted) {
       const amount = lang.bareAmount(n);
       if (amount) return await newLimit(amount);
+      await remember((u) => delete u.context.resume);
     }
     // Rules first. These are the only paths that can place or cancel an order.
     if (lang.approves(n) && s.pending) return await approve();
-    let action = lang.recognise(n, {
-      cart: s.cart.length > 0,
-      pick: !!s.context.pick,
-    });
+    let action = lang.recognise(n, beforeSafety);
     // "Cancel my order" drops an open preview first. With none open, it means
     // the order already placed.
     const cancels = action === "cancel" || action === "ask_cancel";
@@ -1265,7 +1181,10 @@ export async function chat(token: string, text: string, s: any, emit: any) {
         if (action) n = earlier + " " + n;
       }
     }
-    if (action === "question") return await answer(n);
+    if (action === "question")
+      return noted && !s.cart.length && !s.context.pick
+        ? await say("Would you like another option?")
+        : await answer(n);
     // Follow-ups about what is on screen. A newly named dish is a new search.
     const r = lang.readRequest(text);
     const named = r.dish;
@@ -1280,19 +1199,6 @@ export async function chat(token: string, text: string, s: any, emit: any) {
       const choice = lang.choiceIn(n);
       if (choice !== undefined && (await choose(choice)) !== false) return;
     }
-
-    // Allergies are saved before anything is searched, added or kept.
-    let noted = "";
-    const note = async (found: string[]) => {
-      if (!found.length) return;
-      const { added, removed } = await avoid(token, found);
-      await reload();
-      if (added.length) noted = `I’ll avoid ${list(added)} in this chat. `;
-      if (removed.length)
-        noted += `I removed ${removed.join(", ")} from your cart. `;
-      if (noted) await say(noted);
-    };
-    await note(lang.avoided(n));
 
     switch (action) {
       case "preview":
@@ -1340,8 +1246,7 @@ export async function chat(token: string, text: string, s: any, emit: any) {
     // only ever lead to a question here, never to the action itself.
     const p = await plan(text, s, emit);
     const unsaid = p.exclude.filter((a) => !(s.avoid || []).includes(a));
-    if (p.intent !== "question" && lang.soundsLikeAllergy(n))
-      await note(unsaid);
+    if (lang.soundsLikeAllergy(n)) await note(unsaid);
     switch (p.intent) {
       case "approve":
         asksApproval = hadPreview;
@@ -1407,11 +1312,19 @@ export async function chat(token: string, text: string, s: any, emit: any) {
     }
     return await find(n, p, noted, { change });
   } finally {
-    await remember((u) => {
-      if (hadPreview && !asksApproval) delete u.pending;
-      const turn = { user: text.slice(0, 200), genie: spoken.slice(0, 200) };
-      u.talk = [...(u.talk || []), turn].slice(-3);
-    });
-    await client.close();
+    try {
+      await remember((u) => {
+        if (
+          hadPreview &&
+          !asksApproval &&
+          u.pending?.confirmation_id === original
+        )
+          delete u.pending;
+        const turn = { user: text, genie: spoken };
+        u.talk = [...(u.talk || []), turn].slice(-12);
+      });
+    } finally {
+      await client.close();
+    }
   }
 }

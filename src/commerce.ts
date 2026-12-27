@@ -1,15 +1,24 @@
+import type { AccountState, Dish, Restaurant, UserProfile } from "./domain.ts";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { account, change, cities, uid, Problem, allergies } from "./store.ts";
+import {
+  addressSchema,
+  account,
+  change,
+  cities,
+  uid,
+  Problem,
+  allergies,
+} from "./store.ts";
 const read = (n: string) =>
   JSON.parse(readFileSync("data/" + n + ".json", "utf8")) as any[];
-export const restaurants = read("restaurants").map(
-  ({ description, ...safe }) => safe,
+export const restaurants: Restaurant[] = read("restaurants").map(
+  ({ description, ...safe }) => safe as Restaurant,
 );
-const dishes = read("dishes");
+const dishes: Dish[] = read("dishes");
 const byId = new Map(dishes.map((d) => [d.id, d]));
-export const dishById = (id: string) => byId.get(id);
-export const allDishes: readonly any[] = dishes;
+export const dishById = (id?: string) => (id ? byId.get(id) : undefined);
+export const allDishes: readonly Dish[] = dishes;
 export const baseDishes: string[] = [
   ...new Set(
     dishes.map((d) =>
@@ -18,11 +27,11 @@ export const baseDishes: string[] = [
   ),
 ];
 const restaurant = (id: string) => restaurants.find((r) => r.id === id);
-function check(condition: any, message: string) {
+function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Problem(message);
 }
-function travel(p: any, r: any) {
-  const [lat, lng] = p.lat == null ? cities[p.city] : [p.lat, p.lng],
+function travel(p: Pick<UserProfile, "city" | "lat" | "lng">, r: Restaurant) {
+  const [lat, lng] = p.lat == null ? cities[p.city] : [p.lat, p.lng!],
     rad = Math.PI / 180;
   const h =
     Math.sin(((lat - r.lat) * rad) / 2) ** 2 +
@@ -31,7 +40,7 @@ function travel(p: any, r: any) {
       Math.sin(((lng - r.lng) * rad) / 2) ** 2;
   return Math.ceil((12742 * Math.asin(Math.sqrt(h)) * 60) / 25);
 }
-function allowed(d: any, p: any) {
+function allowed(d: Dish, p: { diet: string; allergens: string[] }) {
   return (
     (p.diet === "nonveg" ||
       (p.diet === "eggetarian"
@@ -41,7 +50,7 @@ function allowed(d: any, p: any) {
   );
 }
 // Allergies stated in chat are enforced exactly like saved ones, in every tool.
-export const eater = (s: any) => ({
+export const eater = (s: AccountState) => ({
   ...s.profile,
   allergens: [...new Set([...s.profile.allergens, ...(s.avoid || [])])],
 });
@@ -50,30 +59,58 @@ export async function avoid(token: string, allergens: string[]) {
     const known = eater(s).allergens;
     const added = allergens.filter((a) => !known.includes(a));
     s.avoid = [...new Set([...(s.avoid || []), ...added])];
-    const conflicts = (id: string) =>
-      byId.get(id)?.allergens.some((a: string) => added.includes(a));
+    const conflicts = (id?: string) =>
+      id && byId.get(id)?.allergens.some((a: string) => added.includes(a));
     const removed = s.cart
-      .filter((i: any) => conflicts(i.dish_id))
-      .map((i: any) => byId.get(i.dish_id).name);
+      .filter((i) => conflicts(i.dish_id))
+      .map((i) => byId.get(i.dish_id)!.name);
     if (removed.length) {
-      s.cart = s.cart.filter((i: any) => !conflicts(i.dish_id));
+      s.cart = s.cart.filter((i) => !conflicts(i.dish_id));
       reset(s);
     }
-    if (conflicts(s.context.pick)) delete s.context.pick;
+    if (added.length) {
+      delete s.pending;
+      delete s.context.resume;
+      if (
+        conflicts(s.context.pick) ||
+        s.context.also?.some((i) => conflicts(i.dish_id))
+      ) {
+        delete s.context.pick;
+        delete s.context.also;
+      }
+      if (s.context.shown?.some((d) => conflicts(d.id))) delete s.context.shown;
+    }
     return { added, removed };
   });
 }
-export function search(s: any, a: any, menu = false) {
+type SearchFilters = {
+  query?: string;
+  restaurant_id?: string;
+  cuisine?: string;
+  min_rating?: number;
+  max_price?: number;
+  max_eta?: number;
+  min_spice?: number;
+  max_spice?: number;
+  exclude?: string[];
+  veg?: boolean;
+  non_veg?: boolean;
+  jain?: boolean;
+  per_restaurant?: number;
+  limit?: number;
+};
+export function search(s: AccountState, a: SearchFilters, menu = false) {
   const p = eater(s);
   const queryWords: string[] = a.query?.toLowerCase().split(/\s+/) || [];
-  const named = (d: any) =>
+  const named = (d: Dish) =>
     queryWords.every((w) => d.name.toLowerCase().includes(w));
   if (menu)
     check(
-      restaurant(a.restaurant_id)?.city === p.city,
+      a.restaurant_id && restaurant(a.restaurant_id)?.city === p.city,
       "Restaurant unavailable in your city",
     );
-  let results: any[] = [];
+  let results: (Restaurant & { dishes: (Dish & { eta_minutes: number })[] })[] =
+    [];
   for (const r of restaurants) {
     if (
       r.city !== p.city ||
@@ -123,10 +160,10 @@ export function search(s: any, a: any, menu = false) {
           .slice(0, a.limit ?? 10),
       };
 }
-export function cart(s: any) {
-  const items = s.cart.map((i: any) => {
+export function cart(s: AccountState) {
+  const items = s.cart.map((i) => {
     const d = byId.get(i.dish_id),
-      r = restaurant(d?.restaurant_id);
+      r = d && restaurant(d.restaurant_id);
     check(
       d && r?.city === s.profile.city && r.is_open,
       "Restaurant closed or unavailable",
@@ -145,11 +182,11 @@ export function cart(s: any) {
   return {
     items,
     total: items.reduce((n: number, i: any) => n + i.quantity * i.price, 0),
-    eta_minutes: Math.max(0, ...items.map((i: any) => i.eta_minutes)),
+    eta_minutes: Math.max(0, ...items.map((i) => i.eta_minutes)),
     revision: s.revision,
   };
 }
-export function reset(s: any) {
+export function reset(s: AccountState) {
   s.revision++;
   delete s.pending;
 }
@@ -289,7 +326,7 @@ const orderFields = {
   total: z.number(),
   placed_at: z.number(),
   duration: z.number(),
-  address: id,
+  address: addressSchema,
   confirmation_id: id,
   revision: z.number(),
   eta_minutes: z.number(),
@@ -300,6 +337,22 @@ for (const key of ["track_order", "cancel_order"])
 Object.assign(specs.place_order[2], z.object(orderFields).partial().shape, {
   message: z.string().optional(),
 });
+function checkRequest(s: AccountState, c: ReturnType<typeof cart>) {
+  check(
+    c.total <= (s.context.limit ?? s.profile.budget),
+    "Above your current request limit. Start a new search to change it.",
+  );
+  check(
+    c.items.every(
+      (d: any) =>
+        !s.context.exclude?.some((x: string) => d.allergens.includes(x)) &&
+        (!s.context.veg || d.veg_type === "veg") &&
+        (!s.context.jain || d.jain_friendly) &&
+        (!s.context.max_eta || d.eta_minutes <= s.context.max_eta),
+    ),
+    "Cart conflicts with your current request.",
+  );
+}
 export async function run(
   token: string,
   name: string,
@@ -307,50 +360,35 @@ export async function run(
 ): Promise<any> {
   if (!Object.hasOwn(specs, name)) throw new Problem("Unknown tool");
   const a: any = z.object(specs[name][1]).strict().parse(args);
-  const execute = (s: any) => {
+  const execute = (s: AccountState) => {
     if (name === "search_restaurants" || name === "get_menu")
       return search(s, a, name === "get_menu");
     if (name === "view_cart") return cart(s);
     if (name === "add_to_cart" || name === "edit_cart") {
-      const line = s.cart.find((i: any) => i.dish_id === a.dish_id);
+      const line = s.cart.find((i) => i.dish_id === a.dish_id);
       if (name === "edit_cart") {
         check(line, "Item missing");
-        s.cart = s.cart.filter((i: any) => i !== line);
+        s.cart = s.cart.filter((i) => i !== line);
       }
       if (a.quantity) {
         const dish_id = a.replacement_id || a.dish_id;
         check(byId.has(dish_id), "Dish not found");
         check(
           s.cart.every(
-            (i: any) =>
-              byId.get(i.dish_id).restaurant_id ===
-              byId.get(dish_id).restaurant_id,
+            (i) =>
+              byId.get(i.dish_id)!.restaurant_id ===
+              byId.get(dish_id)!.restaurant_id,
           ),
           "Choose dishes from one restaurant per order",
         );
-        const old = s.cart.find((i: any) => i.dish_id === dish_id);
+        const old = s.cart.find((i) => i.dish_id === dish_id);
         if (old) old.quantity = qty.parse(old.quantity + a.quantity);
         else s.cart.push({ dish_id, quantity: a.quantity });
       }
       reset(s);
       const c = cart(s);
-      if (s.context.limit && a.quantity) {
-        check(
-          c.total <= s.context.limit,
-          "Above your current request limit. Start a new search to change it.",
-        );
-        check(
-          c.items.every(
-            (d: any) =>
-              !s.context.exclude?.some((x: string) =>
-                d.allergens.includes(x),
-              ) &&
-              (!s.context.veg || d.veg_type === "veg") &&
-              (!s.context.jain || d.jain_friendly) &&
-              (!s.context.max_eta || d.eta_minutes <= s.context.max_eta),
-          ),
-          "Cart conflicts with your current request.",
-        );
+      if (a.quantity) {
+        checkRequest(s, c);
       }
       check(
         c.total <= s.profile.budget,
@@ -365,6 +403,7 @@ export async function run(
     }
     if (name === "preview_order") {
       const c = cart(s);
+      checkRequest(s, c);
       check(c.items.length, "Cart is empty");
       s.pending = {
         ...c,
@@ -376,11 +415,12 @@ export async function run(
     }
     if (name === "place_order") {
       const prior = s.orders.find(
-        (v: any) => v.confirmation_id === a.confirmation_id,
+        (v) => v.confirmation_id === a.confirmation_id,
       );
       if (prior) return show(prior);
       const p = s.pending,
         c = cart(s);
+      checkRequest(s, c);
       check(
         p &&
           p.confirmation_id === a.confirmation_id &&
@@ -413,7 +453,7 @@ export async function run(
       reset(s);
       return show(o);
     }
-    const o = s.orders.find((i: any) => i.order_id === a.order_id);
+    const o = s.orders.find((i) => i.order_id === a.order_id);
     check(o, "Order not found");
     if (name === "cancel_order") {
       check(
