@@ -108,10 +108,16 @@ export function recognise(
     )
   )
     return "add_pick";
-  if (/\bcancel\b/.test(n) && !/\b(?:don't|dont|do not|not)\b/.test(n)) {
-    if (/\b(?:can|could|may) i\b|\bhow\b/.test(n) || /^cancel$/.test(n))
-      return "ask_cancel";
-    if (/\border\b|\bcancel it\b/.test(n)) return "cancel";
+  if (/\b(?:scrap|call off|abort) (?:the |my )?order\b/.test(n))
+    return "ask_cancel";
+  if (/\bcancel\b/.test(n) && !/\b(?:don't|dont|do not|not|never)\b/.test(n)) {
+    if (
+      /^(?:please )?cancel (?:it|(?:(?:the|my) )?(?:last |latest )?order)(?: please| now)?$/.test(
+        n,
+      )
+    )
+      return "cancel";
+    if (!/^cancel preview$/.test(n)) return "ask_cancel";
   }
   if (
     /\btrack\b|\border (?:status|update|kahan|kaha|kab)\b|\b(?:where|when|status|kahan|kaha|kab)\b.*\b(?:my|the|mera|meri|mere) (?:last |latest )?(?:order|food|delivery)\b/.test(
@@ -396,6 +402,12 @@ function splitAvoided(n: string) {
   for (const pattern of AVOID)
     for (const m of tagged.matchAll(pattern))
       for (const a of tags(m[1])) found.add(a);
+  if (
+    /\b(?:throat (?:close|swell)|hives|anaphylaxis|break out in a rash)\b/.test(
+      n,
+    )
+  )
+    for (const key of tags(tagged)) found.add(key);
   if (found.size)
     for (const [from, to] of ALLERGEN_WORDS)
       if (tags(to).some((a) => found.has(a)))
@@ -508,13 +520,11 @@ export function readRequest(text: string) {
     );
   const money =
     n.match(
-      /(?:\b(?:under|below|(?:nothing|not) over|(?:no|not) more than|budget(?: of| is)?|within|less than|up ?to|max(?:imum)?|at most|cheaper than|rs\.?|inr)|₹) ?(?:₹|rs\.?|inr)? ?(\d{2,})\b/,
+      /(?:\b(?:under|below|(?:nothing|not) over|(?:no|not) more than|budget(?: of| is)?|within|less than|up ?to|max(?:imum)?|at most|cheaper than|rs\.?|inr)|₹) ?(?:₹|rs\.?|inr)? ?(\d+)\b/,
     ) ||
-    n.match(
-      /\b(\d{2,}) ?(?:rupees?|rs|bucks|inr|\/-|ke andar|se kam|tak)(?!\w)/,
-    );
+    n.match(/\b(\d+) ?(?:rupees?|rs|bucks|inr|\/-|ke andar|se kam|tak)(?!\w)/);
   const max_price =
-    money && Number(money[1]) >= 20 ? Number(money[1]) : undefined;
+    money && Number(money[1]) > 0 ? Number(money[1]) : undefined;
   if (max_price) n = n.replace(money![0], " ");
 
   const notVeg =
@@ -598,6 +608,8 @@ export function orderWords(n: string) {
     : "unclear";
 }
 export function bareAmount(n: string) {
-  const m = n.match(/\d{2,6}/g);
-  return m?.length === 1 ? Number(m[0]) : undefined;
+  const m = n.match(
+    /^(?:(?:raise|change|set)(?: it| my budget| the limit)? to |up to |budget |under )?(?:₹|rs\.? ?)?(\d{1,6})(?: rupees| rs)?$/,
+  );
+  return m ? Number(m[1]) : undefined;
 }

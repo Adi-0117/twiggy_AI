@@ -18,11 +18,11 @@ npm run dev
 
 Open http://localhost:3000. The dev command builds the UI and starts Express. Run it again after frontend edits. The first search creates a temporary vegetarian guest in Bengaluru. Use the city button to change preferences, or sign up before ordering. Saving preferences clears the cart. Orders are simulated on an accelerated two-minute clock.
 
-For Claude planning and ranking put ANTHROPIC_API_KEY in the local .env file and restart. ANTHROPIC_MODEL overrides the default model. Without a key, common English and Hinglish requests use a local parser and rating-based ranking. The interface identifies local mode and reports provider failures. The voice controls depend on browser speech recognition and synthesis support. Try “Bhai kuch teekha 300 ke andar, peanuts nahi”. Speech input requires microphone permission and a secure browser context or localhost.
+For Claude planning and ranking put ANTHROPIC_API_KEY in the local .env file and restart. ANTHROPIC_MODEL overrides the default model. Without a key, common English and Hinglish requests use a local parser and rating-based ranking. The browser restores the last 12 text exchanges and the active preview. Expand the tool trace to see arguments, timings and result summaries. The interface identifies local mode and reports provider failures. The voice controls depend on browser speech recognition and synthesis support. Try “Bhai kuch teekha 300 ke andar, peanuts nahi”. Speech input requires microphone permission and a secure browser context or localhost.
 
 ## Vercel
 
-Import the existing Adi-0117/twiggy_AI repository from [Vercel New Project](https://vercel.com/new). Keep the repository root, use the Other preset and keep the checked-in vercel.json settings. Connect a PostgreSQL database such as Neon via DATABASE_URL, set ANTHROPIC_API_KEY in server-side environment settings, then deploy or redeploy. Keep secrets out of commits. No separate migration command is needed. Local development uses SQLite by default. Without DATABASE_URL on Vercel, temporary storage can disappear or vary between invocations. Do not submit in that mode.
+Import the existing Adi-0117/twiggy_AI repository from [Vercel New Project](https://vercel.com/new). Keep the repository root, use the Other preset and keep the checked-in vercel.json settings. Connect a PostgreSQL database such as Neon via DATABASE_URL, set ANTHROPIC_API_KEY in server-side environment settings, then deploy or redeploy. Keep secrets out of commits. The app creates its tables and index automatically. It moves older embedded receipts into twiggy_orders on the next account write. Back up existing data and avoid mixing old and new writers during an upgrade. Local development uses SQLite by default. Without DATABASE_URL on Vercel, temporary storage can disappear or vary between invocations. Do not submit in that mode.
 
 Check /health for storage=postgres and claude=true. The latter indicates key presence only. Verify an actual chat request, confirm there is no fallback notice, and fetch a menu in Inspector. The deployment must allow anonymous access to the app and token route, and bearer access to /mcp. Keep it available through 31 January.
 
@@ -68,28 +68,33 @@ Tests spawn local servers with isolated accounts and make no model calls. `npm r
 
 ### Measured results
 
-Single local runs on 27 December 2026 through HTTP chat and the official MCP client. Model results can vary between runs. The deployed site and hidden tests were not measured. Haiku 4.5 is the default model.
+The following local runs used Node 24.15.0, in-memory SQLite, HTTP chat and the official MCP client on 27 December 2026. They used the deterministic fallback without a provider key. The reports contain the outcome, timing, cost and reason for each case.
 
-| Metric | 40 supplied intents, Haiku 4.5 | 40 supplied intents, no model | 20 newest scenarios, Haiku 4.5 | All 85 scenarios, Haiku 5.5 |
-|---|---:|---:|---:|---:|
-| Passed | 38 (95%) | 38 (95%) | 20 (100%) | 85 (100%) |
-| Constraint violations | 0 | 0 | 0 | 0 |
-| Average MCP tool calls | 2.6 | 2.6 | 4.0 | 4.2 |
-| Mean / 95th percentile time | 1.7 s / 3.2 s | 0.3 s / 0.9 s | 2.6 s / 4.4 s | 2.2 s / 4.0 s |
-| Model requests | 51 | 0 | 44 | 178 |
-| API cost | $0.084 | $0 | $0.070 | $0.029 |
+| Metric | [Supplied intents](reports/intents.json) | [Project scenarios](reports/scenarios.json) |
+|---|---:|---:|
+| Passed | 35/40 (87.5%) | 93/93 (100%) |
+| Detected constraint violations | 0 | 0 |
+| Average MCP calls | 2.48 | 4.31 |
+| Mean / p95 latency | 93 / 390 ms | 118 / 257 ms |
+| Model calls / cost | 0 / $0 | 0 / $0 |
 
-Haiku 5.5 also passed 38 of the 40 intents, for $0.008. Haiku 4.5 was not rerun on the other 65 scenarios, to limit cost.
+Grader v2 recorded 17 exact matches, 7 safe refusals, 6 clarifications and 5 permitted alternatives. The remaining five requests missed their expected outcome.
 
-**These scenario scores are not independent.** The conversations guided the fixes. The fairer figure is the first run of the last ten, written before any tuning for them: 8 of 10 with Haiku 5.5 and 7 of 10 without a model, with no violations.
+- Case 5 requests ten paneer biryanis in Pune on a ₹400 profile. No eligible high-value preview exists. Separate scenarios test both approvals using a ₹5,000 budget.
+- Cases 15 and 29 requested chicken biryani for two in Delhi and Pune. A different dish requires consent and earns no credit for exact fulfilment.
+- Cases 20 and 34 had no eligible dessert within ₹150 in Mumbai and Hyderabad respectively. An unrelated snack earns no credit.
 
-Before the agent was reworked, Claude mode passed 35 of the 40 intents and 12 of the first 28 scenarios. [DECISIONS.md](DECISIONS.md) records what failed and what changed.
+The earlier 38/40 score counted substitutions in 15, 20 and 29. The new grader checks requested dishes and categories, quantities, cart totals, preview contents, approval and saved restrictions. Scenario checks include intermediate offers, carts, approval turns and final receipts. The project scenarios guided development and the supplied set repeats 13 distinct prompts. These runs do not measure generalisation to hidden tests, the deployed service or current Claude behaviour. Earlier model measurements used a different grader. See [the decision log](DECISIONS.md).
 
-- **Cases 5 and 34 still fail.** Pune sells no paneer biryani, and ten of the nearest dish cost ₹1,840, so the ₹2,000 rule does not apply. Hyderabad has no eligible dish under ₹150. Genie says so in both cases.
-- **Cases 15, 20 and 29 pass by offering a substitute,** because no open restaurant in those cities sells the dish. The user must accept it first.
-- **The supplied set does not separate the two modes.** Claude helps with wording the rules do not know, which the scenarios test.
+To reproduce the no-model runs from a clean shell without loading .env, run the following commands with ANTHROPIC_API_KEY and TEST_URL unset.
 
-The harness checks saved restrictions, listed price limits, premature ordering, clarification and refusal markers, and order persistence after approval. These are automated checks, not a human judgement of conversational quality. The supplied set repeats 13 prompt texts across profiles. The injection case names Spice House 7, which is not in the catalogue, so a scenario also orders from a restaurant whose description does contain an injection.
+```powershell
+node tests/eval.ts --out intents.json
+node tests/eval.ts --set scenarios --out scenarios.json
+node tests/compare.ts
+```
+
+[CI](.github/workflows/ci.yml) runs the strict type check, tests, build, both database integration checks and both evaluation suites. The comparison fails on detected violations or a previously passing case that regresses. The storage test creates synthetic accounts and receipts, so use a disposable database via TEST_DATABASE_URL or a fresh SQLite file via DB_FILE.
 
 ## Three-line submission summary
 

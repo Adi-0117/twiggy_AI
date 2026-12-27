@@ -12,6 +12,7 @@ import {
   profile,
 } from "./store.ts";
 import { cart, run, reset, show, specs } from "./commerce.ts";
+import { approves, normalise } from "./language.ts";
 import { chat } from "./agent.ts";
 const app = express();
 app.disable("x-powered-by");
@@ -123,6 +124,7 @@ app.get("/api/me", (_, res) => {
   const s = res.locals.user.state;
   res.json({
     guest: s.evaluation,
+    history: s.talk ?? [],
     profile: s.profile,
     avoid: s.avoid || [],
     cart: cart(s),
@@ -201,7 +203,22 @@ app.post("/api/chat", async (req, res) => {
   res.flushHeaders();
   const emit = (e: any) => res.write(JSON.stringify(e) + "\n");
   try {
-    await chat(res.locals.token, text, res.locals.user.state, emit);
+    const state = res.locals.user.state;
+    // Cookie approvals must match both the displayed amount's preview and its stage.
+    if (
+      approves(normalise(text).replace(/[.!]+$/, "")) &&
+      (!req.headers.authorization?.match(/^Bearer [a-f0-9]{48}$/i) ||
+        "confirmation_id" in req.body) &&
+      ((state.pending?.confirmation_id ?? null) !==
+        (req.body.confirmation_id ?? null) ||
+        !!state.pending?.second !== (req.body.second === true))
+    ) {
+      emit({
+        text: "Your preview changed. Check the current cart and request a new preview before confirming.",
+      });
+      return void res.end();
+    }
+    await chat(res.locals.token, text, state, emit);
   } catch (e) {
     emit({ text: message(e) });
   }
