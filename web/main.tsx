@@ -310,6 +310,9 @@ function App() {
             ? "Avoid " + p.allergens.join(", ")
             : "No allergies saved"}
         </small>
+        {me.avoid?.length > 0 && (
+          <small> · This chat also avoids {me.avoid.join(", ")}</small>
+        )}
       </div>
     </>
   );

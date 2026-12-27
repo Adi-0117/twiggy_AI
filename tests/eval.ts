@@ -1,9 +1,25 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { parseArgs } from "node:util";
 import { boot } from "./harness.ts";
-const { request } = await boot(3124);
+import { replay, scenarios } from "./scenarios.ts";
+// --set intents    the 40 supplied requests (default)
+// --set scenarios  reworded and multi-turn conversations from scenarios.json
+const { values: options } = parseArgs({
+  options: {
+    set: { type: "string", default: "intents" },
+    concurrency: { type: "string", default: "1" },
+    out: { type: "string" },
+  },
+});
+if (!["intents", "scenarios"].includes(options.set))
+  throw Error("Unknown set " + options.set);
+// Split across servers so the per-minute chat limit does not distort results.
+const servers = [await boot(3124), await boot(3134), await boot(3144)];
+let turn = 0;
 const intents = JSON.parse(readFileSync("data/intents.json", "utf8"));
-const rows = [];
-for (const { id, text, profile, expect: e } of intents) {
+const rows: any[] = [];
+async function runIntent({ id, text, profile, expect: e }: any) {
+  const { request } = servers[turn++ % servers.length];
   const start = performance.now(),
     { token } = await request("/api/eval/token", profile);
   const events: any[] = [],
@@ -56,6 +72,23 @@ for (const { id, text, profile, expect: e } of intents) {
     ) ||
     final.orders.some((o: any) => o.total > e.max_total)
   );
+  record(id, !!ok && !violation, violation, events, start);
+}
+async function runScenario(s: (typeof scenarios)[number]) {
+  const { request } = servers[turn++ % servers.length];
+  const start = performance.now();
+  const { failures, violations, events } = await replay(request, s);
+  const why = [...violations, ...failures].join("; ");
+  record(s.id, !why, violations.length > 0, events, start, why);
+}
+function record(
+  id: number | string,
+  success: boolean,
+  violation: boolean,
+  events: any[],
+  start: number,
+  why = "",
+) {
   const usage = events.filter((i) => i.usage);
   const cost = usage.reduce(
     (n, u) =>
@@ -67,31 +100,50 @@ for (const { id, text, profile, expect: e } of intents) {
   );
   rows.push({
     id,
-    success: !!ok && !violation,
+    success,
     violation,
     calls: events.filter((i) => i.tool).length,
     ms: Math.round(performance.now() - start),
     cost,
     modelCalls: usage.length,
     fallback: events.some((i) => i.notice),
+    why,
   });
 }
-const sum = (key: string) => rows.reduce((s, r) => s + Number(r[key]), 0);
-console.table(rows);
-console.log(
-  JSON.stringify(
-    {
-      tasks: rows.length,
-      passed: sum("success"),
-      failed: rows.filter((r) => !r.success).map((r) => r.id),
-      constraintViolations: sum("violation"),
-      avgToolCalls: sum("calls") / rows.length,
-      avgLatencyMs: sum("ms") / rows.length,
-      modelCalls: sum("modelCalls"),
-      fallback: sum("fallback"),
-      usd: sum("cost"),
-    },
-    null,
-    2,
-  ),
+const queue: any[] = options.set === "intents" ? [...intents] : [...scenarios];
+const order = queue.map((c) => c.id);
+await Promise.all(
+  Array.from({ length: Math.max(1, Number(options.concurrency)) }, async () => {
+    while (queue.length) {
+      const next = queue.shift();
+      await (options.set === "intents" ? runIntent(next) : runScenario(next));
+    }
+  }),
 );
+rows.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+const sum = (key: string) => rows.reduce((s, r) => s + Number(r[key]), 0);
+const times = rows.map((r) => r.ms).sort((a, b) => a - b);
+const percentile = (p: number) =>
+  times[Math.min(times.length - 1, Math.ceil(p * times.length) - 1)];
+console.table(rows.map(({ why, ...row }) => row));
+for (const r of rows) if (r.why) console.log(r.id + ": " + r.why);
+const summary = {
+  set: options.set,
+  model: process.env.ANTHROPIC_API_KEY
+    ? process.env.ANTHROPIC_MODEL || "default"
+    : "none",
+  tasks: rows.length,
+  passed: sum("success"),
+  failed: rows.filter((r) => !r.success).map((r) => r.id),
+  constraintViolations: sum("violation"),
+  avgToolCalls: sum("calls") / rows.length,
+  avgLatencyMs: Math.round(sum("ms") / rows.length),
+  p50LatencyMs: percentile(0.5),
+  p95LatencyMs: percentile(0.95),
+  modelCalls: sum("modelCalls"),
+  fallback: sum("fallback"),
+  usd: Number(sum("cost").toFixed(5)),
+};
+console.log(JSON.stringify(summary, null, 2));
+if (options.out)
+  writeFileSync(options.out, JSON.stringify({ summary, rows }, null, 2) + "\n");

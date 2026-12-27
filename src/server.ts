@@ -16,6 +16,17 @@ import { chat } from "./agent.ts";
 const app = express();
 app.disable("x-powered-by");
 app.use(express.json({ limit: "32kb" }));
+// A request without a body is validated like an empty one.
+app.use((req, _res, next) => {
+  req.body ??= {};
+  next();
+});
+// Matched the way the router matches: any letter case, optional last slash.
+const LIMITS = [
+  { name: "chat", route: /^\/api\/chat\/?$/i, max: 80 },
+  { name: "auth", route: /^\/api\/auth\//i, max: 40 },
+  { name: "other", route: /^/, max: 3000 },
+];
 const hits = new Map<string, number>();
 setInterval(() => hits.clear(), 60000).unref();
 app.use((req, res, next) => {
@@ -23,22 +34,19 @@ app.use((req, res, next) => {
     .set("Cache-Control", "no-store")
     .set("X-Content-Type-Options", "nosniff")
     .set("X-Frame-Options", "DENY");
-  if (
-    req.headers.origin &&
-    new URL(req.headers.origin).host !== req.headers.host
-  )
+  const { origin, host } = req.headers;
+  // "null" and malformed origins do not parse, and are refused like foreign ones.
+  if (origin && (!URL.canParse(origin) || new URL(origin).host !== host))
     return res.sendStatus(403);
+  const limit = LIMITS.find((l) => l.route.test(req.path))!;
   const key =
-    (process.env.VERCEL
-      ? req.ip + String(req.headers["x-vercel-forwarded-for"])
-      : req.ip || "") + req.path;
+    limit.name +
+    " " +
+    req.ip +
+    (process.env.VERCEL ? " " + req.headers["x-vercel-forwarded-for"] : "");
   const n = (hits.get(key) || 0) + 1;
   hits.set(key, n);
-  if (
-    n >
-    (req.path === "/api/chat" ? 80 : req.path.includes("/auth/") ? 40 : 3000)
-  )
-    return res.sendStatus(429);
+  if (n > limit.max) return res.sendStatus(429);
   next();
 });
 app.get("/health", (_, res) =>
@@ -52,7 +60,19 @@ app.get("/health", (_, res) =>
         : "sqlite",
   }),
 );
+const sessionCookie = (req: express.Request) =>
+  req.headers.cookie?.match(/(?:^|; )twiggy=([a-f0-9]{48})/)?.[1];
 app.post("/api/guest", async (req, res) => {
+  // The page asks for a guest when it does not know the user yet. If a session
+  // already works, keep it: replacing the cookie would sign the user out.
+  const current = sessionCookie(req);
+  if (current) {
+    const known = await account(current).catch((e) => {
+      if (e.status === 401) return null;
+      throw e;
+    });
+    if (known) return void res.json({ ok: true });
+  }
   const { token } = await register({ diet: "veg", city: "Bengaluru" }, true);
   res
     .cookie("twiggy", token, {
@@ -82,9 +102,7 @@ for (const [route, fn] of [
 app.use(["/api", "/mcp"], async (req, res, next) => {
   const token =
     req.headers.authorization?.match(/^Bearer ([a-f0-9]{48})$/i)?.[1] ||
-    (!req.originalUrl.startsWith("/mcp")
-      ? req.headers.cookie?.match(/(?:^|; )twiggy=([a-f0-9]{48})/)?.[1]
-      : null);
+    (!req.originalUrl.startsWith("/mcp") ? sessionCookie(req) : null);
   if (!token) throw new Problem("Sign in required", 401);
   res.locals.token = token;
   res.locals.user = await account(token);
@@ -106,6 +124,7 @@ app.get("/api/me", (_, res) => {
   res.json({
     guest: s.evaluation,
     profile: s.profile,
+    avoid: s.avoid || [],
     cart: cart(s),
     orders: s.orders.slice(0, 30).map(show),
     pending: s.pending?.expires_at > Date.now() ? s.pending : null,
@@ -116,6 +135,7 @@ app.post("/api/reset-chat", async (_, res) => {
   res.json(
     await change(res.locals.token, (s) => {
       s.context = {};
+      s.avoid = [];
       delete s.pending;
       return { ok: true };
     }),
