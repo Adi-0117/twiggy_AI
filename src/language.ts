@@ -114,12 +114,12 @@ export function recognise(
     /\busual\b|\blast order\b|\byesterday\b|\bsame as (?:last|before)\b/.test(n)
   )
     return "usual";
+  // Too vague to accept a suggestion, whatever was offered before.
   if (
-    /^(?:hi|hello|hey|namaste|something nice|make it two|anything|i am hungry|i'm hungry)$/.test(
+    /^(?:hi|hello|hey|namaste|(?:something|anything) (?:nice|good|tasty)|anything|i am hungry|i'm hungry)$/.test(
       n,
-    ) &&
-    !cart &&
-    !pick
+    ) ||
+    (n === "make it two" && !cart && !pick)
   )
     return "greeting";
   if (

@@ -126,17 +126,30 @@ function App() {
   effect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [chat]);
+  // One stream per order. The browser resumes a dropped stream by itself, but
+  // gives up for good after an error response, so that case is retried here.
+  const finished = !o || ["CANCELLED", "DELIVERED"].includes(o.status);
   effect(() => {
-    if (!o || ["CANCELLED", "DELIVERED"].includes(o.status)) return;
-    const stream = new EventSource("/api/orders/" + o.order_id + "/events");
-    stream.onmessage = (e) => {
-      const v = JSON.parse(e.data);
-      setActive(v);
-      set((m: any) => ({ ...m, orders: [v, ...m.orders.slice(1)] }));
-      if (["CANCELLED", "DELIVERED"].includes(v.status)) stream.close();
+    if (finished) return;
+    let stream: EventSource, retry: ReturnType<typeof setTimeout>;
+    const follow = () => {
+      stream = new EventSource("/api/orders/" + o.order_id + "/events");
+      stream.onmessage = (e) => {
+        const v = JSON.parse(e.data);
+        setActive(v);
+        set((m: any) => ({ ...m, orders: [v, ...m.orders.slice(1)] }));
+      };
+      stream.onerror = () => {
+        if (stream.readyState === EventSource.CLOSED)
+          retry = setTimeout(follow, 3000);
+      };
     };
-    return () => stream.close();
-  }, [o?.order_id, o?.status]);
+    follow();
+    return () => {
+      clearTimeout(retry);
+      stream.close();
+    };
+  }, [o?.order_id, finished]);
   async function send(q: string) {
     if (busy || !q.trim()) return;
     wait(true);

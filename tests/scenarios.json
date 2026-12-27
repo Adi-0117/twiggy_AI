@@ -513,5 +513,13 @@
       "orders": 1,
       "ordered": "idli"
     }
+  },
+  {
+    "id": "vague-reply-does-not-accept-a-suggestion",
+    "turns": ["show me biryani or dosa", "something nice", "yes"],
+    "expect": {
+      "orders": 0,
+      "cartLines": 0
+    }
   }
 ]
