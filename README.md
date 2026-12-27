@@ -18,7 +18,7 @@ npm run dev
 
 Open http://localhost:3000. The dev command builds the UI and starts Express. Run it again after frontend edits. The first search creates a temporary vegetarian guest in Bengaluru. Use the city button to change preferences, or sign up before ordering. Saving preferences clears the cart. Orders are simulated on an accelerated two-minute clock.
 
-For Claude planning and ranking put ANTHROPIC_API_KEY in the local .env file and restart. ANTHROPIC_MODEL overrides the default model. Without a key, common English and Hinglish requests use a local parser and rating-based ranking. The browser restores the last 12 text exchanges and the active preview. Expand the tool trace to see arguments, timings and result summaries. The interface identifies local mode and reports provider failures. The voice controls depend on browser speech recognition and synthesis support. Try “Bhai kuch teekha 300 ke andar, peanuts nahi”. Speech input requires microphone permission and a secure browser context or localhost.
+To enable Claude tool use, put ANTHROPIC_API_KEY in the local .env file and restart. ANTHROPIC_MODEL overrides the default model. Without a key, common English and Hinglish requests use a local parser and rating-based ranking. The browser restores the last 12 exchanges with their ordered dish cards and the active preview. Expand the tool trace to see arguments, timings and result summaries. The interface identifies local mode and reports provider failures. The voice controls depend on browser speech recognition and synthesis support. Try “Bhai kuch teekha 300 ke andar, peanuts nahi”. Speech input requires microphone permission and a secure browser context or localhost.
 
 ## Vercel
 
@@ -43,9 +43,11 @@ Use Streamable HTTP with the Authorization header on every request. Supported di
 | Tool | Example arguments |
 |---|---|
 | search_restaurants | `{"cuisine":"South Indian","veg":true,"max_price":400,"min_rating":4,"max_eta":50}` |
+| search_restaurants | `{"together":["masala dosa","idli"]}` finds both at one restaurant |
 | get_menu | `{"restaurant_id":"R001"}` |
 | add_to_cart | `{"dish_id":"D0001","quantity":1}` |
 | edit_cart | `{"dish_id":"D0001","quantity":0}` removes, replacement_id swaps |
+| update_cart | `{"revision":0,"items":[{"dish_id":"D0001","quantity":2}],"check_only":true}` uses the revision from view_cart. Omit check_only to apply final quantities atomically. |
 | view_cart | `{}` |
 | preview_order | `{}` returns confirmation_id |
 | place_order | `{"confirmation_id":"<from preview>"}` |
@@ -68,14 +70,16 @@ Tests spawn local servers with isolated accounts and make no model calls. `npm r
 
 ### Measured results
 
+With Claude Haiku 4.5 enabled locally, 35/40 supplied prompts and 92/93 project scenarios passed across completed batches. One supplied prompt and five scenarios reported fallback. The grader detected no constraint violations in those runs. Interrupted batches were repeated after connection resets. The missed scenario expected Fruit Custard for the cheapest dessert. Genie now resolves that selection directly against displayed prices. Three targeted live rechecks passed without fallback after this change. The full live suite was not repeated after the final change.
+
 The following local runs used Node 24.15.0, in-memory SQLite, HTTP chat and the official MCP client on 27 December 2026. They used the deterministic fallback without a provider key. The reports contain the outcome, timing, cost and reason for each case.
 
 | Metric | [Supplied intents](reports/intents.json) | [Project scenarios](reports/scenarios.json) |
 |---|---:|---:|
 | Passed | 35/40 (87.5%) | 93/93 (100%) |
 | Detected constraint violations | 0 | 0 |
-| Average MCP calls | 2.48 | 4.31 |
-| Mean / p95 latency | 93 / 390 ms | 118 / 257 ms |
+| Average MCP calls | 2.48 | 4.27 |
+| Mean / p95 latency | 141 / 570 ms | 151 / 252 ms |
 | Model calls / cost | 0 / $0 | 0 / $0 |
 
 Grader v2 recorded 17 exact matches, 7 safe refusals, 6 clarifications and 5 permitted alternatives. The remaining five requests missed their expected outcome.

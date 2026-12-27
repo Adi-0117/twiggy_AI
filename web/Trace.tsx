@@ -25,12 +25,15 @@ const progress: Record<string, string> = {
   get_menu: "Checking the menu",
   preview_order: "Reviewing the total",
   place_order: "Submitting approval",
+  update_cart: "Checking the complete selection",
   edit_cart: "Updating your cart",
   add_to_cart: "Adding to your cart",
   cancel_order: "Cancelling your order",
   track_order: "Checking order status",
 };
 function format(key: string, value: unknown) {
+  if (key === "items" && Array.isArray(value))
+    return value.map((i) => i.quantity + " × " + i.dish_id).join(", ");
   if (key === "max_price") return "₹" + Number(Number(value).toFixed(2));
   if (key === "max_eta") return value + " min";
   if (typeof value === "boolean") return value ? "Yes" : "No";

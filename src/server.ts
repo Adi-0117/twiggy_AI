@@ -11,7 +11,7 @@ import {
   Problem,
   profile,
 } from "./store.ts";
-import { cart, run, reset, show, specs } from "./commerce.ts";
+import { cart, run, reset, show, dishById, restaurants } from "./commerce.ts";
 import { approves, normalise } from "./language.ts";
 import { chat } from "./agent.ts";
 const app = express();
@@ -124,7 +124,21 @@ app.get("/api/me", (_, res) => {
   const s = res.locals.user.state;
   res.json({
     guest: s.evaluation,
-    history: s.talk ?? [],
+    history: (s.talk ?? []).map(
+      ({ user, genie, cards }: import("./domain.ts").Exchange) => ({
+        user,
+        genie,
+        dishes: cards?.map((c) => {
+          const d = dishById(c.id);
+          return {
+            ...d,
+            ...c,
+            restaurant: restaurants.find((r) => r.id === d?.restaurant_id)
+              ?.name,
+          };
+        }),
+      }),
+    ),
     profile: s.profile,
     avoid: s.avoid || [],
     cart: cart(s),

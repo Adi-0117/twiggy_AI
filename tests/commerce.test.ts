@@ -25,7 +25,7 @@ async function tool(name: string, args: any = {}, fail = false, client = mc) {
 test("MCP discovery, typed results and bearer check", async () => {
   await request("/mcp", {}, "", 401);
   const list = await mc.listTools();
-  assert.equal(list.tools.length, 9);
+  assert.equal(list.tools.length, 10);
   assert(list.tools.every((t) => t.inputSchema && t.outputSchema));
   const menu = await tool("get_menu", { restaurant_id: "R001" });
   assert(menu.restaurant.dishes.some((d: any) => d.id === "D0001"));
@@ -52,6 +52,41 @@ test("block allergens, meat, negative quantities, other cities, closed stores an
   await tool("add_to_cart", { dish_id: "D0001", quantity: -1 }, true);
   await tool("place_order", { confirmation_id: "fake" }, true);
   assert.equal((await tool("view_cart")).total, 0);
+});
+test("batch quotes are read-only and stale or restricted edits preserve every line", async () => {
+  const client = await connect(await fresh(), url);
+  try {
+    const view = () => tool("view_cart", {}, false, client);
+    const before = await view();
+    const items = [{ dish_id: "D0001", quantity: 2 }];
+    const args = { items, revision: before.revision };
+    const quote = await tool(
+      "update_cart",
+      { ...args, check_only: true },
+      false,
+      client,
+    );
+    assert.equal(quote.total, 686);
+    assert.deepEqual(await view(), before);
+    const saved = await tool("update_cart", args, false, client);
+    assert.notEqual(saved.revision, before.revision);
+    await tool("update_cart", args, true, client);
+    await tool(
+      "update_cart",
+      {
+        revision: saved.revision,
+        items: [
+          { dish_id: "D0001", quantity: 1 },
+          { dish_id: "D0002", quantity: 1 },
+        ],
+      },
+      true,
+      client,
+    );
+    assert.deepEqual(await view(), saved);
+  } finally {
+    await client.close();
+  }
 });
 test("cross-user isolation, stale preview, concurrent placement and cancellation", async () => {
   await tool("add_to_cart", { dish_id: "D0001" });

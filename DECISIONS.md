@@ -2,6 +2,18 @@
 
 Significant changes, newest first: what was found, what changed and why.
 
+## 2026-12-27 · Live evaluation findings
+
+- A two-item cart exposed an ambiguous edit. Claude doubled both lines for “make it two” and a subsequent “yes” placed the simulated order. Genie now asks for the dish, invalidates the previous preview and keeps asking if the reply only says yes.
+- Some searches returned dishes that fit a budget once but exceeded it for two portions. A single-dish search now divides the total limit by the requested quantity before retrieving candidates. Checkout still verifies the entire cart.
+- A new quantity without a dish or a cart should prompt one clarification. A side question about an unchanged preview can return to checkout with an explicit question. A budget conflict can resume when the user provides a new limit within the profile budget.
+
+## 2026-12-27 · Multi-turn ordering
+
+The previous planner reduced a request to one intent. When a user asked for all three recommendations, the fallback repeated the first suggestion. The conversation now retains the displayed order and Claude can inspect tool results before deciding what to do next. In the Delhi regression, the three dishes cost ₹773 across two restaurants on a ₹500 budget. Both follow-up phrasings must explain the conflict and leave the cart untouched.
+
+A live test also exposed a proposed removal when two portions exceeded a new budget. Quantity-only edits now preserve the requested line and count. Tests include a deliberately wrong model tool call and a valid two-dish order followed by approval.
+
 ## 2026-12-27 · Checkout, conversations and stricter grading
 
 - A question containing a new allergy could preserve a conflicting preview. Process explicit exclusions first, remove conflicts and invalidate the old approval. Keep the original question intent even when removal empties the cart.
