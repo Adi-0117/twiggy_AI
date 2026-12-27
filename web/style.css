@@ -588,3 +588,62 @@ pre {
     padding: 0 4%;
   }
 }
+
+.trace {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.trace summary {
+  color: #645651;
+  line-height: 1.6;
+}
+.trace > div {
+  border-left: 2px solid var(--edge);
+  margin: 10px 0;
+  padding-left: 12px;
+}
+.trace strong {
+  font-family: monospace;
+}
+.trace strong + span {
+  color: #645651;
+  margin-left: 12px;
+}
+.trace dl {
+  margin: 4px 0;
+}
+.trace dl div {
+  display: grid;
+  grid-template-columns: minmax(100px, 36%) 1fr;
+  gap: 8px;
+  padding: 2px 0;
+}
+.trace dt {
+  color: #645651;
+  text-transform: capitalize;
+}
+.trace dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.match {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: #395c34;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.match svg {
+  flex: none;
+  margin-top: 2px;
+}
+:focus-visible {
+  outline: 2px solid #bc3612;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
+}

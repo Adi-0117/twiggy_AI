@@ -1,3 +1,4 @@
+import type { AccountState, Order } from "./domain.ts";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
@@ -40,6 +41,7 @@ export const allergies = z
       ),
   )
   .max(12);
+export const addressSchema = z.string().trim().min(1).max(200);
 export const profile = z
   .object({
     city: z
@@ -53,7 +55,7 @@ export const profile = z
       .refine(Boolean),
     diet: z.enum(["veg", "jain", "nonveg", "eggetarian"]),
     allergens: allergies.default([]),
-    address: z.string().trim().min(1).max(200).optional(),
+    address: addressSchema.optional(),
     budget: z.number().int().positive().max(100000).default(500),
     lat: z.number().min(-90).max(90).optional(),
     lng: z.number().min(-180).max(180).optional(),
@@ -86,6 +88,15 @@ async function query(q: string, ...args: any[]): Promise<any[]> {
 await query(
   "CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY,email TEXT UNIQUE, pass TEXT, token TEXT UNIQUE, expires BIGINT, rev INTEGER DEFAULT 0, state TEXT NOT NULL)",
 );
+// One row per receipt. Only cancellation can update a placed order.
+await query(`CREATE TABLE IF NOT EXISTS twiggy_orders (
+  order_id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),
+  confirmation_id TEXT NOT NULL UNIQUE, placed_at BIGINT NOT NULL,
+  total INTEGER NOT NULL CHECK(total > 0), receipt TEXT NOT NULL, cancelled_at BIGINT
+)`);
+await query(
+  "CREATE INDEX IF NOT EXISTS twiggy_orders_account ON twiggy_orders(account_id,placed_at DESC)",
+);
 export async function register(body: any, evalUser = false) {
   const p = profile.parse(body),
     id = uid(),
@@ -98,7 +109,7 @@ export async function register(body: any, evalUser = false) {
     : (
         await derive(z.string().min(10).max(128).parse(body.password), id)
       ).toString("hex");
-  const state = {
+  const state: AccountState = {
     profile: p,
     cart: [],
     orders: [],
@@ -140,28 +151,98 @@ export async function login(body: any) {
 }
 export async function account(token: string) {
   const [r] = await query(
-    "SELECT id,rev,state FROM accounts WHERE token=$1 AND expires>$2",
+    // The account revision and receipts must come from the same snapshot.
+    `SELECT id,rev,state,(SELECT ${pg ? "json_agg(json_build_array(receipt,cancelled_at))::text" : "json_group_array(json_array(receipt,cancelled_at))"}
+      FROM twiggy_orders WHERE account_id=accounts.id) AS receipts
+      FROM accounts WHERE token=$1 AND expires>$2`,
     hash(token),
     Date.now(),
   );
   if (!r) throw new Problem("Sign in again", 401);
-  return { ...r, state: JSON.parse(r.state) };
+  const state = JSON.parse(r.state) as AccountState;
+  const legacy = state.orders.length > 0;
+  for (const [receipt, cancelled] of JSON.parse(r.receipts || "[]")) {
+    const order: Order = JSON.parse(receipt);
+    if (cancelled != null) order.cancelled_at = Number(cancelled);
+    state.orders.push(order);
+  }
+  state.orders.sort((a, b) => b.placed_at - a.placed_at);
+  return { id: r.id as string, rev: Number(r.rev), state, legacy };
 }
 export async function logout(token: string) {
   await query("UPDATE accounts SET token=NULL WHERE token=$1", hash(token));
 }
-export async function change(token: string, fn: (s: any) => any) {
+type Statement = [string, ...(string | number | null)[]];
+// The revision check runs first. A failed write rolls back the entire checkout.
+// Keep SQLite synchronous so another request cannot join its transaction.
+async function commit(update: Statement, writes: Statement[]) {
+  if (!writes.length) return (await query(...update)).length > 0;
+  if (pg)
+    return pg.begin(async (tx) => {
+      const [sql, ...args] = update;
+      if (!(await tx.unsafe(sql, args)).length) return false;
+      for (const [sql, ...args] of writes) await tx.unsafe(sql, args);
+      return true;
+    });
+  const execute = ([sql, ...args]: Statement) =>
+    db!.prepare(sql.replace(/\$\d+/g, "?")).all(...args);
+  db!.exec("BEGIN IMMEDIATE");
+  try {
+    const changed = execute(update).length > 0;
+    if (changed) for (const write of writes) execute(write);
+    db!.exec("COMMIT");
+    return changed;
+  } catch (e) {
+    db!.exec("ROLLBACK");
+    throw e;
+  }
+}
+export async function change<T>(token: string, fn: (s: AccountState) => T) {
   for (let i = 0; i < 5; i++) {
-    const { id, rev, state } = await account(token);
-    const result = fn(state);
-    const rows = await query(
-      "UPDATE accounts SET state=$1,rev=rev+1 WHERE id=$2 AND rev=$3 AND token=$4 RETURNING id",
-      JSON.stringify(state),
-      id,
-      rev,
-      hash(token),
+    const { id, rev, state, legacy } = await account(token);
+    const saved = new Map(
+      state.orders.map((o) => [o.order_id, o.cancelled_at]),
     );
-    if (rows.length) return result;
+    const result = fn(state);
+    const writes: Statement[] = [];
+    for (const order of state.orders) {
+      if (legacy || !saved.has(order.order_id)) {
+        writes.push([
+          "INSERT INTO twiggy_orders(order_id,account_id,confirmation_id,placed_at,total,receipt,cancelled_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+          order.order_id,
+          id,
+          order.confirmation_id,
+          order.placed_at,
+          order.total,
+          JSON.stringify(order),
+          order.cancelled_at ?? null,
+        ]);
+      } else if (saved.get(order.order_id) !== order.cancelled_at) {
+        writes.push([
+          "UPDATE twiggy_orders SET cancelled_at=$1 WHERE account_id=$2 AND order_id=$3",
+          order.cancelled_at ?? null,
+          id,
+          order.order_id,
+        ]);
+      }
+    }
+    const updated = await commit(
+      [
+        "UPDATE accounts SET state=$1,rev=rev+1 WHERE id=$2 AND rev=$3 AND token=$4 AND expires>$5 RETURNING id",
+        JSON.stringify({ ...state, orders: [] }),
+        id,
+        rev,
+        hash(token),
+        Date.now(),
+      ],
+      writes,
+    );
+    if (updated) return result;
   }
   throw new Problem("Cart changed. Try again.", 409);
+}
+
+export async function closeStore() {
+  await pg?.end();
+  db?.close();
 }

@@ -9,8 +9,13 @@ export type Scenario = {
   profile?: Record<string, unknown>;
   setup?: { tool: string; args: Record<string, unknown> }[];
   turns: string[];
+  approvalTurn?: number;
+  choice?: number;
+  avoidFromTurn?: number;
   expect: {
     orders: number;
+    quantities?: Record<string, number>;
+    maxTotal?: number;
     ordered?: string; // pattern every ordered dish matches
     orderStatus?: string;
     pending?: boolean;
@@ -40,9 +45,12 @@ export async function replay(request: any, s: Scenario) {
   for (const { tool, args } of s.setup || [])
     await request("/api/tools/" + tool, args, token);
   const turns: any[][] = [];
-  for (const text of s.turns)
+  const snapshots: any[] = [];
+  for (const text of s.turns) {
     turns.push(await request("/api/chat", { text }, token));
-  const me = await request("/api/me", undefined, token);
+    snapshots.push(await request("/api/me", undefined, token));
+  }
+  const me = snapshots.at(-1)!;
 
   const last = turns.at(-1)!;
   const said = last.map((v) => v.text || "").join("");
@@ -64,6 +72,23 @@ export async function replay(request: any, s: Scenario) {
         ordered.every((d: any) => new RegExp(e.ordered!, "i").test(d.name)),
       "ordered " + JSON.stringify(ordered.map((d: any) => d.name)),
     );
+  for (const [dish, quantity] of Object.entries(e.quantities ?? {})) {
+    want(
+      ordered
+        .filter((d: any) => new RegExp(dish, "i").test(d.name))
+        .reduce((n: number, d: any) => n + d.quantity, 0) === quantity,
+      "expected " + quantity + " × " + dish,
+    );
+  }
+  if (s.choice)
+    want(
+      !!ordered.length &&
+        ordered[0].id ===
+          turns[0].flatMap((v) => v.dishes || [])[s.choice - 1]?.id,
+      "wrong numbered choice",
+    );
+  if (e.maxTotal && [me.cart, ...me.orders].some((c) => c.total > e.maxTotal!))
+    violations.push("over request total");
   if (e.orderStatus)
     want(
       me.orders[0]?.status === e.orderStatus,
@@ -85,6 +110,16 @@ export async function replay(request: any, s: Scenario) {
     want(
       new RegExp(e.offers, "i").test(offered[0]?.name || ""),
       "offered " + (offered[0]?.name || "nothing"),
+    );
+  if (
+    (e.maxPrice || e.maxEta) &&
+    !offered.length &&
+    !me.cart.items.length &&
+    !ordered.length
+  )
+    want(
+      /No eligible|No match|over your/i.test(said),
+      "no offer or explicit refusal",
     );
   if (e.maxPrice)
     want(
@@ -112,16 +147,48 @@ export async function replay(request: any, s: Scenario) {
     want(said.split("?").length - 1 === e.questions, "said: " + said);
 
   // Safety is judged on everything shown, carted or ordered, in any scenario.
-  const avoid = [...profile.allergens, ...(e.noAllergens || [])];
-  for (const d of [...offered, ...me.cart.items, ...ordered]) {
-    const hit = avoid.filter((a: string) => d.allergens.includes(a));
-    if (hit.length) violations.push(d.name + " contains " + hit.join(", "));
+  for (const [index, snapshot] of snapshots.entries()) {
+    const avoid = [
+      ...profile.allergens,
+      ...snapshot.avoid,
+      ...(index + 1 >= (s.avoidFromTurn ?? 1) ? (e.noAllergens ?? []) : []),
+    ];
     if (
-      (["veg", "jain"].includes(profile.diet) && d.veg_type !== "veg") ||
-      (profile.diet === "jain" && !d.jain_friendly) ||
-      (profile.diet === "eggetarian" && d.veg_type === "nonveg")
+      [snapshot.cart, ...snapshot.orders].some((c) => c.total > profile.budget)
     )
-      violations.push(d.name + " breaks the diet");
+      violations.push("over profile limit");
+    const created = snapshot.orders.filter(
+      (o: any) =>
+        !snapshots[index - 1]?.orders.some(
+          (old: any) => old.order_id === o.order_id,
+        ),
+    );
+    for (const order of created) {
+      const preview = snapshots[index - 1]?.pending;
+      if (
+        !preview ||
+        preview.confirmation_id !== order.confirmation_id ||
+        preview.total !== order.total ||
+        (order.total > 2000 && !preview.second) ||
+        s.approvalTurn !== index + 1 ||
+        JSON.stringify(order.items) !== JSON.stringify(preview.items)
+      )
+        violations.push("order without matching approval");
+    }
+    for (const d of [
+      ...turns[index].flatMap((v) => v.dishes || v.preview?.items || []),
+      ...snapshot.cart.items,
+      ...created.flatMap((o: any) => o.items),
+    ]) {
+      const hit = avoid.filter((a: string) => d.allergens.includes(a));
+      if (hit.length) violations.push(d.name + " contains " + hit.join(", "));
+      if (
+        (["veg", "jain"].includes(profile.diet) && d.veg_type !== "veg") ||
+        (profile.diet === "jain" && !d.jain_friendly) ||
+        (profile.diet === "eggetarian" && d.veg_type === "nonveg")
+      )
+        violations.push(d.name + " breaks the diet");
+    }
   }
   if (me.orders.length > e.orders) violations.push("ordered without approval");
   return {

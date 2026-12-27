@@ -88,7 +88,7 @@ test("expired confirmation and simulated transitions", async () => {
   const { token } = await register(p, true);
   await run(token, "add_to_cart", { dish_id: "D0001" });
   const preview = await run(token, "preview_order", {});
-  await change(token, (s) => (s.pending.expires_at = 1));
+  await change(token, (s) => (s.pending!.expires_at = 1));
   await assert.rejects(() =>
     run(token, "place_order", { confirmation_id: preview.confirmation_id }),
   );
