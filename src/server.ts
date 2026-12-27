@@ -135,6 +135,7 @@ app.post("/api/reset-chat", async (_, res) => {
   res.json(
     await change(res.locals.token, (s) => {
       s.context = {};
+      s.talk = [];
       s.avoid = [];
       delete s.pending;
       return { ok: true };
@@ -152,6 +153,7 @@ app.put("/api/profile", async (req, res) => {
       s.profile = p;
       s.cart = [];
       s.context = {};
+      s.talk = [];
       reset(s);
       return { ok: true };
     }),

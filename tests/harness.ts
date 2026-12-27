@@ -15,6 +15,9 @@ export async function boot(port: number) {
       stdio: ["ignore", "pipe", "inherit"],
     });
     process.on("exit", () => child.kill());
+    child.on("exit", (code, signal) =>
+      console.error(`Server on ${port} stopped early:`, code ?? signal),
+    );
     child.unref();
     (child.stdout as any).unref();
     const timer = setTimeout(() => {

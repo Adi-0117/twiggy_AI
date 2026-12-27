@@ -8,6 +8,7 @@ const { values: options } = parseArgs({
   options: {
     set: { type: "string", default: "intents" },
     concurrency: { type: "string", default: "1" },
+    only: { type: "string" }, // pattern the case id must match
     out: { type: "string" },
   },
 });
@@ -110,7 +111,9 @@ function record(
     why,
   });
 }
-const queue: any[] = options.set === "intents" ? [...intents] : [...scenarios];
+const queue = (
+  options.set === "intents" ? [...intents] : [...scenarios]
+).filter((c: any) => new RegExp(options.only || "").test(String(c.id)));
 const order = queue.map((c) => c.id);
 await Promise.all(
   Array.from({ length: Math.max(1, Number(options.concurrency)) }, async () => {

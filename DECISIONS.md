@@ -2,6 +2,40 @@
 
 Significant changes, newest first: what was found, what changed and why.
 
+## 2026-12-27 · Follow a conversation, not just a request
+
+### What was wrong
+
+Twenty unscripted conversations showed that Genie handled a first request well and then lost the thread. "Something cheaper", "the second one", "how long will it take?" and "thanks" mostly got "What kind of food would you like?". The scenarios had missed this because most of them began with a clear request. The code never recorded which dishes it had shown or what it had just said, so the model could not help either.
+
+### Decisions
+
+- **Remember what is on screen and the last three exchanges.** Follow-ups are resolved against the dishes the user can see, and earlier limits carry over unless replaced.
+- **Common follow-ups are rules; the model handles the rest.** Cheaper, faster, another option, the second one, compare, why, price and time work without a model call.
+- **A side question never loses the order.** Genie answers and repeats the open question, so "yes" still refers to the last thing asked.
+- **The model may write one friendly sentence, and code checks it.** It is dropped if it contains a number or mentions prices, order status, allergens or health effects. Every fact comes from the catalogue. The cost is that some harmless sentences are dropped too.
+- **The model alone still cannot place or cancel an order.** It now also cannot replace a cart or add a dish it picked from the list. Both lead to a question.
+- **Several dishes in one message** are matched to one restaurant that sells them all. If none does, Genie says so and offers the first.
+
+### Failures found on the way
+
+- **"Make it two" hit a dead end.** Above the user's own limit, Genie told them to start a new search. It now asks for a new limit and continues.
+- **"Not in the mood for sweets" was saved as a dairy allergy.** The model guessed it, and a prompt instruction did not stop it reliably. An allergen that only the model found is now saved for the chat only if the message sounds like an allergy. Otherwise it applies to that one search.
+- **"Please cancel my order" stopped cancelling** while "actually cancel that" was being added. An existing scenario caught it.
+- **"Ship it" replaced a cart** because the model read it as approval of a new one. No order was placed. This led to the rule above.
+- **Not explained: a test server stopped once,** and a second run lost its connection. Neither happened again in nine parallel server checks and more than five full suite runs. The test harness now reports the exit code.
+
+### Result
+
+| Conversations | Model | First run | After fixes |
+|---|---|---:|---:|
+| 10 held out (h2) | none | 4 | 9 |
+| 10 held out (h3) | none | 7 | 10 |
+| 10 held out (h3) | Haiku 5.5 | 8 | 10 |
+| All 85 | Haiku 5.5 | not applicable | 85 |
+
+No run had a constraint violation. Haiku 4.5 passed the 20 held-out conversations after the fixes. Haiku 5.5 matched it at about a tenth of the cost, but the default is unchanged until that is decided.
+
 ## 2026-12-27 · Fixes from the first check of the live site
 
 - **Order tracking could freeze.** During one live order the page still showed ACCEPTED after PREPARING was due. The server stream was correct, and a second live order updated on time. The page reopened its stream at every status change, and browsers do not retry a stream that gets an error response. Making one reopen fail reproduced a permanent freeze, so this is the likely cause, though the original event was not captured. The page now keeps one stream per order and retries after an error. With the first two connections forced to fail, it recovered and showed every status.

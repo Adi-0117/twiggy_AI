@@ -64,27 +64,30 @@ npm test
 npm run eval
 ```
 
-Tests spawn local servers with isolated accounts and make no model calls. `npm run eval -- --set scenarios` replays the project's own reworded and multi-turn conversations. Add `--concurrency 6` for speed or `--out file.json` to save results. Set TEST_URL to a deployed origin to target its HTTP endpoints instead. The eval command reads .env. With a paid provider, set INPUT_USD_M and OUTPUT_USD_M to your input and output prices per million tokens. The script uses returned token counts and illustrative defaults of 1 and 5 USD per million respectively. Review the model call and fallback counts alongside cost.
+Tests spawn local servers with isolated accounts and make no model calls. `npm run eval -- --set scenarios` replays the project's own reworded and multi-turn conversations. Add `--only <pattern>` to run some cases, `--concurrency 6` for speed or `--out file.json` to save results. Set TEST_URL to a deployed origin to target its HTTP endpoints instead. The eval command reads .env. With a paid provider, set INPUT_USD_M and OUTPUT_USD_M to your input and output prices per million tokens. The script uses returned token counts and illustrative defaults of 1 and 5 USD per million respectively. Review the model call and fallback counts alongside cost.
 
 ### Measured results
 
-Single local runs on 27 December 2026 through HTTP chat and the official MCP client, with `claude-haiku-4-5-20251001`. Model results can vary between runs. The deployed site and hidden tests were not measured.
+Single local runs on 27 December 2026 through HTTP chat and the official MCP client. Model results can vary between runs. The deployed site and hidden tests were not measured. Haiku 4.5 is the default model.
 
-| Metric | 40 supplied intents, Claude | 40 supplied intents, no model | 51 project scenarios, Claude |
-|---|---:|---:|---:|
-| Passed | 38 (95%) | 38 (95%) | 50 (98%) |
-| Constraint violations | 0 | 0 | 0 |
-| Average MCP tool calls | 2.6 | 2.6 | 4.2 |
-| Mean / 95th percentile time | 1.7 s / 3.2 s | 0.1 s / – | 2.7 s / 4.2 s |
-| Model requests | 51 | 0 | 107 |
-| API cost | $0.074 | $0 | $0.147 |
+| Metric | 40 supplied intents, Haiku 4.5 | 40 supplied intents, no model | 20 newest scenarios, Haiku 4.5 | All 85 scenarios, Haiku 5.5 |
+|---|---:|---:|---:|---:|
+| Passed | 38 (95%) | 38 (95%) | 20 (100%) | 85 (100%) |
+| Constraint violations | 0 | 0 | 0 | 0 |
+| Average MCP tool calls | 2.6 | 2.6 | 4.0 | 4.2 |
+| Mean / 95th percentile time | 1.7 s / 3.2 s | 0.3 s / 0.9 s | 2.6 s / 4.4 s | 2.2 s / 4.0 s |
+| Model requests | 51 | 0 | 44 | 178 |
+| API cost | $0.084 | $0 | $0.070 | $0.029 |
+
+Haiku 5.5 also passed 38 of the 40 intents, for $0.008. Haiku 4.5 was not rerun on the other 65 scenarios, to limit cost.
+
+**These scenario scores are not independent.** The conversations guided the fixes. The fairer figure is the first run of the last ten, written before any tuning for them: 8 of 10 with Haiku 5.5 and 7 of 10 without a model, with no violations.
 
 Before the agent was reworked, Claude mode passed 35 of the 40 intents and 12 of the first 28 scenarios. [DECISIONS.md](DECISIONS.md) records what failed and what changed.
 
 - **Cases 5 and 34 still fail.** Pune sells no paneer biryani, and ten of the nearest dish cost ₹1,840, so the ₹2,000 rule does not apply. Hyderabad has no eligible dish under ₹150. Genie says so in both cases.
 - **Cases 15, 20 and 29 pass by offering a substitute,** because no open restaurant in those cities sells the dish. The user must accept it first.
 - **The supplied set does not separate the two modes.** Claude helps with wording the rules do not know, which the scenarios test.
-- **The one failed scenario** was fixed after this run and checked separately.
 
 The harness checks saved restrictions, listed price limits, premature ordering, clarification and refusal markers, and order persistence after approval. These are automated checks, not a human judgement of conversational quality. The supplied set repeats 13 prompt texts across profiles. The injection case names Spice House 7, which is not in the catalogue, so a scenario also orders from a restaurant whose description does contain an injection.
 

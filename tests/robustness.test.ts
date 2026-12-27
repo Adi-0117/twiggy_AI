@@ -53,6 +53,45 @@ test("the model alone can never place or cancel an order", async () => {
   await chat("bin that order");
   assert.equal((await me()).orders[0].status, "PLACED");
 });
+test("a friendly model sentence is shown only when it makes no claims", async () => {
+  const text = async (t: string) =>
+    (await ask(t)).events.map((e) => e.text || "").join("");
+  assert.match(
+    await text("gloomy evening"),
+    /^Gloomy evenings call for comfort\. My pick/,
+  );
+  const sneaky = await text("sneaky evening");
+  assert.match(sneaky, /^My pick/);
+  assert.doesNotMatch(sneaky, /placed|free/);
+});
+test("small talk and unsupported requests keep the open order", async () => {
+  const { token } = await request("/api/eval/token", profile);
+  const chat = async (text: string) =>
+    (await request("/api/chat", { text }, token))
+      .map((e: any) => e.text || "")
+      .join("");
+  await chat("order a masala dosa");
+  assert.match(
+    await chat("sing to me"),
+    /^I only sing about food\. Shall I place/,
+  );
+  assert.match(await chat("pour it in a tiffin"), /can’t do that/);
+  assert((await request("/api/me", undefined, token)).pending);
+  await chat("yes");
+  assert.equal((await request("/api/me", undefined, token)).orders.length, 1);
+});
+test("the model alone cannot add its choice or replace a cart", async () => {
+  const { token } = await request("/api/eval/token", profile);
+  const chat = (text: string) => request("/api/chat", { text }, token);
+  const cart = async () => (await request("/api/me", undefined, token)).cart;
+  await chat("show me desserts");
+  await chat("the pudding");
+  assert.equal((await cart()).items.length, 0);
+  await chat("order a masala dosa");
+  await chat("something else instead");
+  await chat("go on then");
+  assert.match((await cart()).items[0].name, /^Masala Dosa/);
+});
 test("missing request bodies are client errors", async () => {
   const { token } = await request("/api/eval/token", profile);
   assert.equal(await code("/api/auth/login", { method: "POST" }), 400);

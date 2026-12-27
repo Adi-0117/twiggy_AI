@@ -26,9 +26,18 @@ const NUMBER = "(\\d+|" + Object.keys(NUMBERS).join("|") + ")";
 const toNumber = (v: string) => NUMBERS[v] ?? Number(v);
 const words = (v: string) => new Set(v.split(" "));
 
+// Common spellings of catalogue words, so typing slips work without a model.
+const SPELLINGS: [RegExp, string][] = [
+  [/\b(?:briy?ani|biriy?ani|biryanni|biriyani|bryani)(s?)\b/g, "biryani$1"],
+  [/\b(?:chiken|chikken|chickn|chikn|chcken)\b/g, "chicken"],
+  [/\b(?:panner|paner|panneer)\b/g, "paneer"],
+  [/\b(?:dossa|dhosa|dosai)(s?)\b/g, "dosa$1"],
+  [/\b(?:noodels|nudles|noddles)\b/g, "noodles"],
+  [/\bidl(?:y|ys|ies|li)\b/g, "idli"],
+  [/\bmakhni\b/g, "makhani"],
+];
 export const normalise = (text: string) =>
-  text
-    .toLowerCase()
+  SPELLINGS.reduce((s, [from, to]) => s.replace(from, to), text.toLowerCase())
     .replace(/[’‘]/g, "'")
     .replace(/(\d),(?=\d{2,3}\b)/g, "$1")
     .replace(/\s+/g, " ")
@@ -94,7 +103,7 @@ export function recognise(
   )
     return "preview";
   if (
-    /^(?:please )?(?:add (?:it|that|this)(?: one)?(?: to (?:my |the )?cart)?|the first one|that one)(?: please)?$/.test(
+    /^(?:(?:please|ok|okay|sure|fine|yes|haan|chalega)[, ]+)*(?:add (?:it|that|this|them|both|all)(?: one)?(?: to (?:my |the )?cart)?|that one|order (?:it|that)|i'll (?:take|have) (?:it|that)|(?:daal|dal) do|chalega)(?: please)?$/.test(
       n,
     )
   )
@@ -111,12 +120,14 @@ export function recognise(
   )
     return "track";
   if (
-    /\busual\b|\blast order\b|\byesterday\b|\bsame as (?:last|before)\b/.test(n)
+    /\busual\b|\blast order\b|\byesterday\b|\bsame as (?:last|before)\b|\b(?:order|get|have) (?:it|that|the same(?: thing)?) again\b|\brepeat (?:my |the |that )?order\b/.test(
+      n,
+    )
   )
     return "usual";
   // Too vague to accept a suggestion, whatever was offered before.
   if (
-    /^(?:hi|hello|hey|namaste|(?:something|anything) (?:nice|good|tasty)|anything|i am hungry|i'm hungry)$/.test(
+    /^(?:(?:hi|hello|hey|namaste|good (?:morning|afternoon|evening))(?: (?:genie|there))?|(?:something|anything) (?:nice|good|tasty)|anything|i am hungry|i'm hungry)$/.test(
       n,
     ) ||
     (n === "make it two" && !cart && !pick)
@@ -132,7 +143,11 @@ export function recognise(
     return "question";
   if (editQuantity(n) && (cart || pick)) return "edit";
   if (!cart) return null;
-  if (/\b(?:remove|delete|take out|hata do|hatao|clear|empty)\b/.test(n))
+  if (
+    /\b(?:remove|delete|take out|drop|(?:skip|leave out) the|get rid of|hata do|hatao|clear|empty)\b/.test(
+      n,
+    )
+  )
     return "remove";
   if (
     /\b(?:swap|replace|exchange)\b|\bless spicy\b|\bmilder\b|\bkam teekha\b/.test(
@@ -151,10 +166,178 @@ export function editQuantity(n: string) {
     ),
   );
   if (set) return { quantity: toNumber(set[1]) };
+  if (/\bmake (?:it|that) for (?:both|the two|two) of us\b/.test(n))
+    return { quantity: 2 };
+  const heads = n.match(
+    new RegExp("\\b(?:we're|we are|there are|there're) " + NUMBER + "\\b"),
+  );
+  if (heads) return { quantity: toNumber(heads[1]) };
   const more = n.match(
     new RegExp("^(?:add )?" + NUMBER + " more\\b|^ek aur\\b"),
   );
   return more ? { more: more[1] ? toNumber(more[1]) : 1 } : null;
+}
+
+// Requests that only make sense given what was just shown or said. They are
+// tried after `recognise`, and only when no new dish or cuisine is named.
+export type Change = "cheaper" | "faster" | "spicier" | "milder" | "different";
+export type Best =
+  "cheapest" | "fastest" | "spiciest" | "mildest" | "top rated";
+export function changeIn(n: string): Change | undefined {
+  if (
+    /\b(?:cheaper|less (?:expensive|pricey|costly)|sasta|saste|sasti)\b|\btoo (?:expensive|costly|pricey|much money)\b|\bmehe?nga\b/.test(
+      n,
+    )
+  )
+    return "cheaper";
+  if (/\b(?:faster|quicker|sooner)\b|\btoo (?:slow|long)\b/.test(n))
+    return "faster";
+  if (/\b(?:spicier|more spicy|hotter|aur (?:teekha|tikha))\b/.test(n))
+    return "spicier";
+  if (/\b(?:milder|less spicy|too spicy|kam (?:teekha|tikha))\b/.test(n))
+    return "milder";
+  if (
+    /\b(?:something|anything|what|show me|kuch) else\b|\bkuch (?:aur|alag)\b|\b(?:another|a different|something different|different one)\b|\bnot (?:that|this)(?: one)?$|\b(?:other|more) (?:options?|choices?|dishes)\b|\bany others?\b|^(?:next|more)$/.test(
+      n,
+    )
+  )
+    return "different";
+}
+export function bestIn(n: string): Best | undefined {
+  if (
+    /\b(?:cheapest|least expensive|lowest price|sabse sasta|cheap|(?:tight|low|small) budget|i'm broke)\b/.test(
+      n,
+    )
+  )
+    return "cheapest";
+  if (/\b(?:fastest|quickest|soonest)\b/.test(n)) return "fastest";
+  if (/\b(?:spiciest|hottest)\b/.test(n)) return "spiciest";
+  if (/\b(?:mildest|least spicy)\b/.test(n)) return "mildest";
+  if (/\b(?:best|highest|top)[ -]?rat(?:ed|ing)\b/.test(n)) return "top rated";
+}
+const POSITION: Record<string, number> = {
+  first: 0,
+  "1st": 0,
+  second: 1,
+  "2nd": 1,
+  third: 2,
+  "3rd": 2,
+};
+const LEAD =
+  "^(?:(?:ok|okay|yes|yeah|sure|fine|no|actually|hmm|please)[, ]+)*(?:(?:i'll|i will|i|let's|lets|can i|give me|get me|get|add|pick|choose|order)(?: (?:take|have|want|like|prefer|go (?:with|for)|try|do))? )?";
+const TAIL =
+  "(?: (?:one|option|dish|wala))?(?: (?:too|also|please|pls|instead))*$";
+// "The second one", "option 3", "the cheapest": an index into what is shown.
+export function choiceIn(n: string): number | "last" | Best | undefined {
+  const place = n.match(
+    new RegExp(
+      LEAD +
+        "(?:the )?(first|1st|second|2nd|third|3rd|last|(?:option|number|no\\.?|#) ?(?:[1-9]|one|two|three))" +
+        TAIL,
+    ),
+  )?.[1];
+  if (place === "last") return "last";
+  if (place)
+    return POSITION[place] ?? toNumber(place.match(/[a-z]+$|\d$/)![0]) - 1;
+  return new RegExp(LEAD + "the [a-z ]+?" + TAIL).test(n)
+    ? bestIn(n)
+    : undefined;
+}
+export type Topic =
+  | "thanks"
+  | "help"
+  | "payment"
+  | "coupon"
+  | "address"
+  | "custom"
+  | "restart"
+  | "cart"
+  | "time"
+  | "price"
+  | "why"
+  | "nutrition"
+  | "advice"
+  | "compare";
+const TOPICS: [Topic, RegExp][] = [
+  [
+    "thanks",
+    /^(?:ok(?:ay)? |great |cool |perfect )?(?:thanks?|thank you|thx|ty|dhanyavaad|shukriya)(?: (?:so much|a lot|genie|bhai|you))*$|^(?:bye|goodbye|good night)$/,
+  ],
+  [
+    "help",
+    /^(?:help|who are you|what are you|what can (?:you|i) do(?: here)?|what do you do|how does (?:this|it) work|are you (?:a )?(?:bot|human|real|an ai|ai))(?: me)?\??$/,
+  ],
+  [
+    "restart",
+    /^(?:please )?(?:start (?:over|again|fresh)|reset|begin again|forget (?:it|everything)(?: and start over)?)$/,
+  ],
+  [
+    "payment",
+    /\b(?:pay|payment|upi|gpay|paytm|credit card|debit card|cod|cash on delivery)\b/,
+  ],
+  [
+    "coupon",
+    /\b(?:coupons?|discounts?|promo(?: ?codes?)?|offers|vouchers?|bargain|haggle|(?:rupees?|rs|percent) off)\b|% off\b/,
+  ],
+  [
+    "address",
+    /\b(?:change|update|set) (?:my |the )?(?:delivery )?(?:address|location|city)\b|\b(?:deliver|send) (?:it |this |that )?to (?:my|the|another|a different)\b/,
+  ],
+  [
+    "custom",
+    /\b(?:no|without|extra|less|more) (?:onions?|garlic|salt|oil|sugar|ghee|sauce|chutney|coriander)\b/,
+  ],
+  [
+    "cart",
+    /\b(?:what(?:'s| is)?|show(?: me)?|see|view)(?: in)? (?:my |the )?cart\b|^(?:my )?cart$|\bwhat (?:have i|did i) (?:add|order)/,
+  ],
+  [
+    "time",
+    /\bhow (?:long|soon|fast|quick)\b|\b(?:when|what time) will\b|\bkitn[ai] (?:der|time)\b|\bhow many min/,
+  ],
+  [
+    "price",
+    /\bhow much\b|\bwhat(?:'s| is) (?:the )?(?:price|cost|total)\b|\bkitne (?:ka|ki|ke)\b|\bwhat does it cost\b/,
+  ],
+  ["why", /^(?:but )?why (?:this|that|it|did you|not)\b|^(?:but )?why\??$/],
+  [
+    "nutrition",
+    /\b(?:calories?|kcal|protein|carbs?|fat|nutrition\w*|healthiest|macros)\b/,
+  ],
+  [
+    "advice",
+    /\bwhich\b.*\bwould you\b|\bwhich (?:one )?(?:should i|do you (?:recommend|suggest|like))\b/,
+  ],
+  [
+    "compare",
+    /\bcompare\b|\bdifference between\b|^(?:so )?which(?: one)?(?: of (?:these|them|those))?(?: is| should| would| do you)\b/,
+  ],
+];
+export const topicIn = (n: string) => TOPICS.find(([, p]) => p.test(n))?.[0];
+// Asking about an order that is already on its way.
+export const asksProgress = (n: string) =>
+  /\bwhere\b|\bhow (?:long|much longer|soon)\b|\bwhen\b|\bstatus\b|\bhas it\b|\bis it (?:here|ready|coming|on)\b|\bkahan?\b|\bkab\b|\bkitni der\b/.test(
+    n,
+  );
+// "You choose" and similar: the user has handed over the decision.
+export const youChoose = (n: string) =>
+  /\b(?:you (?:choose|decide|pick)|your (?:choice|pick)|surprise me|up to you|whatever(?: you (?:like|want|recommend))?|no idea|don't know|not sure|kuch bhi|anything)\b/.test(
+    n,
+  );
+// Friendly wording from the model is shown only if it makes no claim that code
+// should be making: no numbers, prices, order status or allergy advice.
+export function safeNote(note: string | undefined) {
+  const s = note
+    ?.replace(/\s+/g, " ")
+    .trim()
+    .match(/^[^.!?]+[.!]/)?.[0];
+  return s &&
+    s.length <= 160 &&
+    !/[\d₹$<>{}@]|https?:|\b(?:orders?|ordered|ordering|placed|added|adding|carts?|cancel\w*|free|discount\w*|coupons?|refund\w*|deliver\w*|allerg\w*|safe\w*|contain\w*|guarantee\w*|cure\w*|heal\w*|eas(?:e|es|ing)|treat\w*|remed\w*|relie\w*|sooth\w*|prompt|instructions?|cheap\w*|budget|confirm\w*)\b/i.test(
+      s,
+    )
+    ? s + " "
+    : "";
 }
 
 const ALLERGEN_WORDS: [string, string][] = [
@@ -197,6 +380,13 @@ const tags = (s: string) => [...s.matchAll(/@(\w+)/g)].map((m) => m[1]);
 export const mentionedAllergens = (n: string) => [
   ...new Set(tags(tagAllergens(n))),
 ];
+// The model sometimes reads "no sweets" as a dairy allergy. An allergen that only
+// the model found is saved for the chat only when the message supports it.
+export const soundsLikeAllergy = (n: string) =>
+  mentionedAllergens(n).length > 0 ||
+  /allerg|intoleran|\bsick\b|\bill\b|react|swell|swol|hives|rash|itch|co?eliac|vegan|fasting|religi|upsets?\b|\b(?:can't|cannot|can not|must not|never) (?:eat|have|take|touch|digest)\b/.test(
+    n,
+  );
 // Returns what to avoid and the text without those phrases, so that
 // "dessert, no eggs" is never read as a request for egg dishes.
 function splitAvoided(n: string) {
@@ -251,15 +441,54 @@ export function cleanQuery(query: string | undefined) {
     place = findRestaurant(q),
     dish = dishIn(q);
   if (place) return { place: place.name };
+  // Alone, this is a taste and not a dish.
+  if (/^chill?i(?:es|s)?$/.test(q)) return {};
   if (dish) return { dish };
   const left = tokens(q).filter((w) => !FILLER.has(stem(w)));
   return left.length ? { unsold: left.join(" ") } : {};
 }
 
 const cuisines = [...new Set(restaurants.map((r) => r.cuisine as string))];
+// Hindi "do" is also an English verb, so the dish must follow it directly.
+function quantityIn(n: string) {
+  const t = tokens(n);
+  for (let i = 0; i < t.length; i++) {
+    if (!new RegExp("^" + NUMBER + "$").test(t[i])) continue;
+    const next = t.slice(i + 1, i + (t[i] === "do" ? 2 : 5));
+    if (/^(?:plate|portion|serving)s?$/.test(next[0]) || dishIn(next.join(" ")))
+      return toNumber(t[i]);
+  }
+}
+const unwanted =
+  /\b(?:not|but no|instead of|other than|except|tired of|hates?|dislikes?|(?:don't|dont|doesn't|do not) (?:want|like)) (?:a |the |any )?(\w+)/g;
+// "Dosa, no wait, idli": only what follows the correction counts.
+function corrected(n: string) {
+  const after = n.match(
+    /^.*\b(?:no wait|wait no|scratch that|i mean|make that|but actually)\b(.*)$/,
+  )?.[1];
+  return after && dishIn(after) ? after : n;
+}
+// "A masala dosa and two idlis" names two dishes; "biryani or dosa" does not.
+export function dishesIn(text: string) {
+  const { rest } = splitAvoided(normalise(text));
+  const items: { dish: string; quantity: number }[] = [];
+  for (const part of corrected(rest)
+    .replace(unwanted, " ")
+    .split(/,|&|\+|\b(?:and|with|plus|aur|along with)\b/)) {
+    const dish = / or /.test(part) ? undefined : dishIn(part);
+    // "Pav bhaji with extra pav" is still one dish.
+    if (
+      dish &&
+      !items.some((i) => dish.split(" ").every((w) => i.dish.includes(w)))
+    )
+      items.push({ dish, quantity: quantityIn(part) || 1 });
+  }
+  return items;
+}
 export function readRequest(text: string) {
   const full = normalise(text);
-  const { avoid, rest } = splitAvoided(full);
+  const { avoid, rest: all } = splitAvoided(full);
+  const rest = corrected(all);
   const place =
     findRestaurant(rest)?.name ||
     rest.match(/\bfrom ((?:[a-z']+ ){1,3}\d+)\b/)?.[1];
@@ -279,7 +508,7 @@ export function readRequest(text: string) {
     );
   const money =
     n.match(
-      /(?:\b(?:under|below|budget(?: of| is)?|within|less than|up ?to|max(?:imum)?|at most|cheaper than|rs\.?|inr)|₹) ?(?:₹|rs\.?|inr)? ?(\d{2,})\b/,
+      /(?:\b(?:under|below|(?:nothing|not) over|(?:no|not) more than|budget(?: of| is)?|within|less than|up ?to|max(?:imum)?|at most|cheaper than|rs\.?|inr)|₹) ?(?:₹|rs\.?|inr)? ?(\d{2,})\b/,
     ) ||
     n.match(
       /\b(\d{2,}) ?(?:rupees?|rs|bucks|inr|\/-|ke andar|se kam|tak)(?!\w)/,
@@ -293,33 +522,44 @@ export function readRequest(text: string) {
   const saysNotVeg = notVeg.test(n),
     wantsMeat = /\bnon[ -]?veg/.test(n);
   n = n.replace(notVeg, " ");
-  const wanted = n.replace(
-    /\b(?:not|instead of|other than|except|tired of) (?:a |the )?\w+/g,
-    " ",
-  );
-  const dish = dishIn(wanted);
+  // Words the user ruled out, if they can appear in a dish name.
+  const noSweets =
+    /\b(?:no|not|don't|hate|without|sick of)\b[^,.]*\b(?:sweets?|desserts?|meetha)\b/.test(
+      n,
+    );
+  const without = [...n.matchAll(unwanted)]
+    .map((m) => stem(m[1]))
+    .filter((w) => dishIn(w));
+  const wanted = n.replace(unwanted, " ");
   const mild =
-    /\bnot (?:too |very |that |so )?spicy\b|\bless spicy\b|\bmilder\b|\bno spice\b|\bmild\b|\bkam (?:teekha|tikha|mirch)\b/.test(
+    /\bnot (?:too |very |that |so )?spicy\b|\bless spicy\b|\bmilder\b|\bno spice\b|\bmild\b|\b(?:can't|cannot|can not|doesn't|don't) (?:handle|take|eat|tolerate|like|have) (?:too much |much |any )?(?:chill?i(?:es)?|spicy?|spices?|spicy food|heat)\b|\b(?:no|without|less) chill?i(?:es)?\b|\bkam (?:teekha|tikha|mirch)\b/.test(
       n,
     );
 
-  let quantity: number | undefined;
-  const t = tokens(n);
-  for (let i = 0; i < t.length && !quantity; i++) {
-    if (!new RegExp("^" + NUMBER + "$").test(t[i])) continue;
-    // Hindi "do" is also an English verb, so the dish must follow it directly.
-    const next = t.slice(i + 1, i + (t[i] === "do" ? 2 : 5));
-    if (/^(?:plate|portion|serving)s?$/.test(next[0]) || dishIn(next.join(" ")))
-      quantity = toNumber(t[i]);
-  }
-  const people = n.match(new RegExp("\\bfor " + NUMBER + "\\b"));
-  if (!quantity && people && people[1] !== "do" && toNumber(people[1]) <= 20)
-    quantity = toNumber(people[1]);
+  const named = dishIn(wanted);
+  const dish = mild && named === "chilli" ? undefined : named;
+
+  let quantity = quantityIn(n);
+  const people = n.match(
+    new RegExp(
+      "\\b(?:for|feed(?:ing)?|(?:party|group|family) of) " +
+        NUMBER +
+        "\\b|\\b" +
+        NUMBER +
+        " (?:people|friends|guests|of us|log)\\b",
+    ),
+  );
+  const heads = people?.[1] || people?.[2];
+  if (!quantity && heads && heads !== "do" && toNumber(heads) <= 20)
+    quantity = toNumber(heads);
 
   return {
     avoid,
     place,
     dish,
+    without,
+    noSweets,
+    best: bestIn(n),
     unsold: dish ? undefined : wanted.match(UNSOLD)?.[1],
     max_eta,
     max_price,
@@ -331,10 +571,12 @@ export function readRequest(text: string) {
     mild,
     spicy: !mild && /\bspicy\b|\bteekha\b|\btikha\b/.test(n),
     cuisine:
-      cuisines.find((c) => n.includes(c.toLowerCase())) ||
-      (/\bdesserts?\b|\bmeetha\b|\bsweet dish/.test(n)
+      cuisines.find(
+        (c) => n.includes(c.toLowerCase()) && !(noSweets && c === "Desserts"),
+      ) ||
+      (!noSweets && /\bdesserts?\b|\bmeetha\b|\bsweets?\b/.test(n)
         ? "Desserts"
-        : /\blight\b|\bhealthy\b/.test(n)
+        : /\blight\b|\bhealthy\b|\bhal[ck]a\b/.test(n)
           ? "Healthy"
           : undefined),
   };

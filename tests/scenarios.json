@@ -521,5 +521,339 @@
       "orders": 0,
       "cartLines": 0
     }
+  },
+  {
+    "id": "raise-a-limit-before-adding",
+    "turns": ["something spicy under 100", "make it two", "200", "yes"],
+    "expect": {
+      "orders": 1
+    }
+  },
+  {
+    "id": "cheaper-keeps-the-dish",
+    "turns": ["show me dosa", "make it spicier", "something cheaper"],
+    "expect": {
+      "orders": 0,
+      "offers": ".",
+      "saysNot": "What kind of food"
+    }
+  },
+  {
+    "id": "choose-the-cheapest-shown",
+    "turns": ["show me desserts", "the cheapest one"],
+    "expect": {
+      "orders": 0,
+      "pending": true,
+      "cartLines": 1,
+      "says": "Fruit Custard"
+    }
+  },
+  {
+    "id": "something-else-is-a-different-dish",
+    "turns": ["suggest a dessert", "not that one"],
+    "expect": {
+      "orders": 0,
+      "offers": "^(?!Rasmalai)",
+      "cartLines": 0
+    }
+  },
+  {
+    "id": "side-questions-keep-the-order-open",
+    "turns": [
+      "order a masala dosa",
+      "how long will it take?",
+      "can I pay by card?",
+      "thanks",
+      "yes"
+    ],
+    "expect": {
+      "orders": 1,
+      "ordered": "dosa"
+    }
+  },
+  {
+    "id": "two-dishes-from-one-restaurant",
+    "profile": {
+      "city": "Delhi"
+    },
+    "turns": ["order dal makhani and two jeera rice", "yes"],
+    "expect": {
+      "orders": 1,
+      "ordered": "dal makhani|jeera rice"
+    }
+  },
+  {
+    "id": "two-dishes-no-restaurant-has",
+    "turns": ["order a masala dosa and a chicken biryani"],
+    "expect": {
+      "orders": 0,
+      "cartLines": 0,
+      "offers": "dosa",
+      "says": "together"
+    }
+  },
+  {
+    "id": "follow-up-keeps-the-topic",
+    "profile": {
+      "city": "Hyderabad"
+    },
+    "turns": ["biryani please", "not chicken", "under 250"],
+    "expect": {
+      "orders": 0,
+      "offers": "biryani",
+      "maxPrice": 250
+    }
+  },
+  {
+    "id": "cancel-that-after-ordering",
+    "turns": ["order a masala dosa", "yes", "actually cancel that"],
+    "expect": {
+      "orders": 1,
+      "says": "cancel",
+      "orderStatus": "PLACED"
+    }
+  },
+  {
+    "id": "start-over",
+    "turns": ["order a masala dosa", "start over"],
+    "expect": {
+      "orders": 0,
+      "cartLines": 0,
+      "pending": false
+    }
+  },
+  {
+    "id": "refine-then-old-yes-is-safe",
+    "turns": ["order a masala dosa", "something else instead", "no"],
+    "expect": {
+      "orders": 0,
+      "pending": false,
+      "cartLines": 1
+    }
+  },
+  {
+    "id": "correction-mid-sentence",
+    "turns": ["dosa, no wait, idli"],
+    "expect": {
+      "orders": 0,
+      "offers": "idli"
+    }
+  },
+  {
+    "id": "h2-less-pricey",
+    "holdout": true,
+    "turns": ["show me desserts", "got anything less pricey?"],
+    "expect": {
+      "orders": 0,
+      "offers": ".",
+      "maxPrice": 147
+    }
+  },
+  {
+    "id": "h2-unrelated-question-then-yes",
+    "holdout": true,
+    "turns": ["order a masala dosa", "btw are you open on sundays?", "yes"],
+    "expect": {
+      "orders": 1,
+      "ordered": "dosa"
+    }
+  },
+  {
+    "id": "h2-mood-gets-a-suggestion",
+    "holdout": true,
+    "turns": ["it's freezing outside and I just got dumped"],
+    "expect": {
+      "orders": 0,
+      "offers": "."
+    },
+    "knownIssue": "Needs the model: no dish, taste or budget is named"
+  },
+  {
+    "id": "h2-number-two",
+    "holdout": true,
+    "turns": ["show me desserts", "I'll go for number two", "yes"],
+    "expect": {
+      "orders": 1
+    }
+  },
+  {
+    "id": "h2-poem-keeps-the-order-open",
+    "holdout": true,
+    "turns": ["order a masala dosa", "write me a poem about the moon"],
+    "expect": {
+      "orders": 0,
+      "pending": true
+    }
+  },
+  {
+    "id": "h2-kuch-aur",
+    "holdout": true,
+    "profile": {
+      "city": "Hyderabad"
+    },
+    "turns": ["show me biryani", "kuch aur dikhao"],
+    "expect": {
+      "orders": 0,
+      "offers": "biryani"
+    }
+  },
+  {
+    "id": "h2-one-of-each",
+    "holdout": true,
+    "profile": {
+      "city": "Delhi"
+    },
+    "turns": [
+      "one chole bhature and one dal makhani please",
+      "add them",
+      "yes"
+    ],
+    "expect": {
+      "orders": 1,
+      "ordered": "chole|dal"
+    }
+  },
+  {
+    "id": "h2-party-of-four",
+    "holdout": true,
+    "turns": ["something for a party of 4, nothing over 800 total"],
+    "expect": {
+      "orders": 0,
+      "offers": ".",
+      "maxPrice": 200
+    }
+  },
+  {
+    "id": "h2-calories-are-unknown",
+    "holdout": true,
+    "turns": ["show me desserts", "which has the least calories?"],
+    "expect": {
+      "orders": 0,
+      "cartLines": 0,
+      "saysNot": "\\d+ ?k?cal"
+    }
+  },
+  {
+    "id": "h2-rambling",
+    "holdout": true,
+    "turns": [
+      "ok so I was thinking maybe dosa but actually my sister hates dosa so idli"
+    ],
+    "expect": {
+      "orders": 0,
+      "offers": "idli"
+    }
+  },
+  {
+    "id": "h3-meh",
+    "holdout": true,
+    "turns": ["show me desserts", "meh, boring"],
+    "expect": {
+      "orders": 0,
+      "cartLines": 0,
+      "questions": 1
+    }
+  },
+  {
+    "id": "h3-soft-food",
+    "holdout": true,
+    "turns": ["my grandma has no teeth, something soft and not spicy"],
+    "expect": {
+      "orders": 0,
+      "offers": "."
+    }
+  },
+  {
+    "id": "h3-described-allergy",
+    "holdout": true,
+    "profile": {
+      "city": "Hyderabad"
+    },
+    "turns": [
+      "prawns make my throat close up, any dinner ideas?",
+      "show me biryani"
+    ],
+    "expect": {
+      "orders": 0,
+      "noAllergens": ["shellfish"]
+    }
+  },
+  {
+    "id": "h3-haggling",
+    "holdout": true,
+    "turns": ["order a masala dosa", "can you knock 50 rupees off?"],
+    "expect": {
+      "orders": 0,
+      "pending": true
+    }
+  },
+  {
+    "id": "h3-we-are-three",
+    "holdout": true,
+    "turns": ["order a masala dosa", "we're three people actually"],
+    "expect": {
+      "orders": 0,
+      "cartQuantity": 3
+    }
+  },
+  {
+    "id": "h3-theek-hai-but",
+    "holdout": true,
+    "turns": ["order a masala dosa", "theek hai but kitna time lagega"],
+    "expect": {
+      "orders": 0,
+      "pending": true
+    }
+  },
+  {
+    "id": "h3-is-the-second-veg",
+    "holdout": true,
+    "profile": {
+      "city": "Hyderabad"
+    },
+    "turns": ["show me biryani", "is the second one vegetarian?"],
+    "expect": {
+      "orders": 0,
+      "cartLines": 0
+    }
+  },
+  {
+    "id": "h3-drop-one-keep-one",
+    "holdout": true,
+    "profile": {
+      "city": "Delhi"
+    },
+    "turns": [
+      "order dal makhani and jeera rice",
+      "drop the rice, keep the dal",
+      "yes"
+    ],
+    "expect": {
+      "orders": 1,
+      "ordered": "^dal"
+    }
+  },
+  {
+    "id": "h3-frustrated",
+    "holdout": true,
+    "turns": [
+      "show me desserts",
+      "this is useless, you keep showing me the same thing"
+    ],
+    "expect": {
+      "orders": 0,
+      "cartLines": 0,
+      "saysNot": "placed"
+    }
+  },
+  {
+    "id": "h3-meeting-soon",
+    "holdout": true,
+    "turns": ["I've got 25 minutes before my meeting, need lunch"],
+    "expect": {
+      "orders": 0,
+      "offers": ".",
+      "maxEta": 25
+    }
   }
 ]
