@@ -1,114 +1,394 @@
-import {readFileSync} from 'node:fs'
-import {z} from 'zod'
-import {account,change,cities,uid,Problem,allergies} from './store.ts'
-const read=(n:string)=>JSON.parse(readFileSync('data/'+n+'.json','utf8')) as any[]
-export const restaurants=read('restaurants').map(({description,...safe})=>safe)
-const dishes=read('dishes')
-const byId=new Map(dishes.map(d=>[d.id,d]))
-const restaurant=(id:string)=>restaurants.find(r=>r.id===id)
-function check(condition:any,message:string){if(!condition)throw new Problem(message)}
-function travel(p:any,r:any){
- const [lat,lng]=p.lat==null?cities[p.city]:[p.lat,p.lng],rad=Math.PI/180
- const h=Math.sin((lat-r.lat)*rad/2)**2+Math.cos(lat*rad)*Math.cos(r.lat*rad)*Math.sin((lng-r.lng)*rad/2)**2
- return Math.ceil(12742*Math.asin(Math.sqrt(h))*60/25)
+import { readFileSync } from "node:fs";
+import { z } from "zod";
+import { account, change, cities, uid, Problem, allergies } from "./store.ts";
+const read = (n: string) =>
+  JSON.parse(readFileSync("data/" + n + ".json", "utf8")) as any[];
+export const restaurants = read("restaurants").map(
+  ({ description, ...safe }) => safe,
+);
+const dishes = read("dishes");
+const byId = new Map(dishes.map((d) => [d.id, d]));
+const restaurant = (id: string) => restaurants.find((r) => r.id === id);
+function check(condition: any, message: string) {
+  if (!condition) throw new Problem(message);
 }
-function allowed(d:any,p:any){
- return (p.diet==='nonveg'||(p.diet==='eggetarian'?d.veg_type!=='nonveg':d.veg_type==='veg'&&(p.diet!=='jain'||d.jain_friendly)))&&!p.allergens.some((a:string)=>d.allergens.includes(a))
+function travel(p: any, r: any) {
+  const [lat, lng] = p.lat == null ? cities[p.city] : [p.lat, p.lng],
+    rad = Math.PI / 180;
+  const h =
+    Math.sin(((lat - r.lat) * rad) / 2) ** 2 +
+    Math.cos(lat * rad) *
+      Math.cos(r.lat * rad) *
+      Math.sin(((lng - r.lng) * rad) / 2) ** 2;
+  return Math.ceil((12742 * Math.asin(Math.sqrt(h)) * 60) / 25);
 }
-export function search(s:any,a:any,menu=false){
- const p=s.profile
- if(menu)check(restaurant(a.restaurant_id)?.city===p.city,'Restaurant unavailable in your city')
- const results=[]
- for(const r of restaurants){
-  if(r.city!==p.city||(!menu&&!r.is_open)||a.restaurant_id&&a.restaurant_id!==r.id||r.rating<(a.min_rating||0)||a.cuisine&&!r.cuisine.toLowerCase().includes(a.cuisine.toLowerCase()))continue
-  const t=travel(p,r)
-  const list=dishes.filter(d=>d.restaurant_id===r.id&&allowed(d,p)&&(!a.veg||d.veg_type==='veg')&&(!a.jain||d.jain_friendly)&&!a.exclude?.some((x:string)=>d.allergens.includes(x))&&
-   d.price<=(a.max_price??(menu?Infinity:p.budget))&&d.prep_minutes+t<=(a.max_eta??Infinity)&&d.spice_level>=(a.min_spice??0)&&d.spice_level<=(a.max_spice??5)&&
-   (!a.query||a.query.toLowerCase().split(/\s+/).every((w:string)=>(r.name+' '+r.cuisine+' '+d.name).toLowerCase().includes(w))))
-   .map(d=>({...d,eta_minutes:t+d.prep_minutes})).sort((x,y)=>y.rating-x.rating||x.eta_minutes-y.eta_minutes)
-  if(list.length||menu)results.push({...r,dishes:menu?list:list.slice(0,3)})
- }
- return menu?{restaurant:results[0]}:{restaurants:results.sort((x,y)=>y.rating-x.rating).slice(0,a.limit??10)}
+function allowed(d: any, p: any) {
+  return (
+    (p.diet === "nonveg" ||
+      (p.diet === "eggetarian"
+        ? d.veg_type !== "nonveg"
+        : d.veg_type === "veg" && (p.diet !== "jain" || d.jain_friendly))) &&
+    !p.allergens.some((a: string) => d.allergens.includes(a))
+  );
 }
-export function cart(s:any){
- const items=s.cart.map((i:any)=>{
-  const d=byId.get(i.dish_id),r=restaurant(d?.restaurant_id)
-  check(d&&r?.city===s.profile.city&&r.is_open,'Restaurant closed or unavailable')
-  check(allowed(d,s.profile),'Dish conflicts with dietary or allergen restrictions')
-  return {...d,quantity:i.quantity,restaurant:r.name,eta_minutes:d.prep_minutes+travel(s.profile,r)}
- })
- return {items,total:items.reduce((n:number,i:any)=>n+i.quantity*i.price,0),eta_minutes:Math.max(0,...items.map((i:any)=>i.eta_minutes)),revision:s.revision}
-}
-export function reset(s:any){s.revision++;delete s.pending}
-export function status(o:any,now=Date.now()){
- const age=now-o.placed_at
- return o.cancelled_at?'CANCELLED':age>=o.duration?'DELIVERED':age>=o.duration*.65?'OUT_FOR_DELIVERY':age>=o.duration*.25?'PREPARING':age>=o.duration*.1?'ACCEPTED':'PLACED'
-}
-export const show=(o:any)=>({...o,status:status(o)})
-const id=z.string().min(1).max(100),qty=z.number().int().min(1).max(100)
-const filters={max_price:z.number().positive().optional(),max_eta:z.number().positive().optional(),veg:z.boolean().optional(),jain:z.boolean().optional(),exclude:allergies.optional(),min_spice:z.number().min(0).max(5).optional(),max_spice:z.number().min(0).max(5).optional(),query:z.string().max(100).optional()}
-export const specs:Record<string,[string,z.ZodRawShape,z.ZodRawShape]>={
- search_restaurants:['Search open local restaurants. Price is per dish in INR, ETA in minutes. Includes matching dishes.',{...filters,cuisine:id.optional(),min_rating:z.number().min(0).max(5).optional(),limit:qty.optional()},{restaurants:z.array(z.object({id,name:id,dishes:z.array(z.object({id,name:id,price:z.number(),eta_minutes:z.number()}).passthrough())}).passthrough())}],
- get_menu:['Read eligible menu by restaurant_id.',{restaurant_id:id,...filters},{restaurant:z.object({id,dishes:z.array(z.object({id,name:id,price:z.number()}).passthrough())}).passthrough()}],
- add_to_cart:['Add quantity of a dish to this cart.',{dish_id:id,quantity:qty.default(1)},{}],
- edit_cart:['Set quantity (0 removes) or atomically replace with replacement_id.',{dish_id:id,quantity:z.number().int().min(0).max(100),replacement_id:id.optional()},{}],
- view_cart:['Read current cart.',{},{}],
- preview_order:['Show the customer the exact total and ask permission. Expires after 5 minutes.',{},{confirmation_id:id,expires_at:z.number(),requires_extra_approval:z.boolean()}],
- place_order:['Only after explicit approval. Over INR 2000 ask again after the first call and pass extra_confirmed on the second.',{confirmation_id:id,extra_confirmed:z.boolean().optional()},{order_id:id.optional(),requires_extra_approval:z.boolean().optional(),status:id.optional(),total:z.number()}],
- track_order:['Track your order by order_id.',{order_id:id},{order_id:id,status:id}],
- cancel_order:['Cancel before preparation begins.',{order_id:id},{order_id:id,status:id}]
-}
-for(const k of ['add_to_cart','edit_cart','view_cart','preview_order'])Object.assign(specs[k][2],{items:z.array(z.object({id,name:id,quantity:qty,price:z.number()}).passthrough()),total:z.number(),revision:z.number(),eta_minutes:z.number()})
-const orderFields={items:z.array(z.object({id,name:id,price:z.number(),quantity:qty}).passthrough()),total:z.number(),placed_at:z.number(),duration:z.number(),address:id,confirmation_id:id,revision:z.number(),eta_minutes:z.number(),cancelled_at:z.number().optional()}
-for(const key of ['track_order','cancel_order'])Object.assign(specs[key][2],orderFields)
-Object.assign(specs.place_order[2],z.object(orderFields).partial().shape,{message:z.string().optional()})
-export async function run(token:string,name:string,args:any):Promise<any>{
- if(!Object.hasOwn(specs,name))throw new Problem('Unknown tool')
- const a:any=z.object(specs[name][1]).strict().parse(args)
- const execute=(s:any)=>{
-  if(name==='search_restaurants'||name==='get_menu')return search(s,a,name==='get_menu')
-  if(name==='view_cart')return cart(s)
-  if(name==='add_to_cart'||name==='edit_cart'){
-   const line=s.cart.find((i:any)=>i.dish_id===a.dish_id)
-   if(name==='edit_cart'){check(line,'Item missing');s.cart=s.cart.filter((i:any)=>i!==line)}
-   if(a.quantity){
-    const dish_id=a.replacement_id||a.dish_id
-    check(byId.has(dish_id),'Dish not found')
-    check(s.cart.every((i:any)=>byId.get(i.dish_id).restaurant_id===byId.get(dish_id).restaurant_id),'Choose dishes from one restaurant per order')
-    const old=s.cart.find((i:any)=>i.dish_id===dish_id)
-    if(old)old.quantity=qty.parse(old.quantity+a.quantity)
-    else s.cart.push({dish_id,quantity:a.quantity})
-   }
-   reset(s)
-   const c=cart(s)
-   if(s.context.limit&&a.quantity){
-    check(c.total<=s.context.limit,'Above your current request limit. Start a new search to change it.')
-    check(c.items.every((d:any)=>!s.context.exclude?.some((x:string)=>d.allergens.includes(x))&&(!s.context.veg||d.veg_type==='veg')&&(!s.context.jain||d.jain_friendly)&&(!s.context.max_eta||d.eta_minutes<=s.context.max_eta)),'Cart conflicts with your current request.')
-   }
-   check(c.total<=s.profile.budget,'Above your ₹'+s.profile.budget+' budget. Review your profile limit first.'+(c.total>2000?' Orders above ₹2,000 also require a second approval.':''))
-   return c
+export function search(s: any, a: any, menu = false) {
+  const p = s.profile;
+  if (menu)
+    check(
+      restaurant(a.restaurant_id)?.city === p.city,
+      "Restaurant unavailable in your city",
+    );
+  const results = [];
+  for (const r of restaurants) {
+    if (
+      r.city !== p.city ||
+      (!menu && !r.is_open) ||
+      (a.restaurant_id && a.restaurant_id !== r.id) ||
+      r.rating < (a.min_rating || 0) ||
+      (a.cuisine && !r.cuisine.toLowerCase().includes(a.cuisine.toLowerCase()))
+    )
+      continue;
+    const t = travel(p, r);
+    const list = dishes
+      .filter(
+        (d) =>
+          d.restaurant_id === r.id &&
+          allowed(d, p) &&
+          (!a.veg || d.veg_type === "veg") &&
+          (!a.jain || d.jain_friendly) &&
+          !a.exclude?.some((x: string) => d.allergens.includes(x)) &&
+          d.price <= (a.max_price ?? (menu ? Infinity : p.budget)) &&
+          d.prep_minutes + t <= (a.max_eta ?? Infinity) &&
+          d.spice_level >= (a.min_spice ?? 0) &&
+          d.spice_level <= (a.max_spice ?? 5) &&
+          (!a.query ||
+            a.query
+              .toLowerCase()
+              .split(/\s+/)
+              .every((w: string) =>
+                (r.name + " " + r.cuisine + " " + d.name)
+                  .toLowerCase()
+                  .includes(w),
+              )),
+      )
+      .map((d) => ({ ...d, eta_minutes: t + d.prep_minutes }))
+      .sort((x, y) => y.rating - x.rating || x.eta_minutes - y.eta_minutes);
+    if (list.length || menu)
+      results.push({ ...r, dishes: menu ? list : list.slice(0, 3) });
   }
-  if(name==='preview_order'){
-   const c=cart(s);check(c.items.length,'Cart is empty')
-   s.pending={...c,confirmation_id:uid(),expires_at:Date.now()+300000,requires_extra_approval:c.total>2000}
-   return s.pending
-  }
-  if(name==='place_order'){
-   const prior=s.orders.find((v:any)=>v.confirmation_id===a.confirmation_id)
-   if(prior)return show(prior)
-   const p=s.pending,c=cart(s)
-   check(p&&p.confirmation_id===a.confirmation_id&&p.expires_at>Date.now()&&p.revision===s.revision&&c.total===p.total&&c.total<=s.profile.budget&&JSON.stringify(c.items)===JSON.stringify(p.items),'Invalid, changed or expired preview. Preview again.')
-   if(c.total>2000&&(!p.second||!a.extra_confirmed)){
-    p.second=true
-    return {requires_extra_approval:true,total:c.total,message:'Ask again for explicit high-value approval.'}
-   }
-   const o={...c,order_id:uid(),confirmation_id:a.confirmation_id,placed_at:Date.now(),address:s.profile.address||s.profile.city,duration:120000}
-   s.orders.unshift(o);s.cart=[];s.context={};reset(s);return show(o)
-  }
-  const o=s.orders.find((i:any)=>i.order_id===a.order_id)
-  check(o,'Order not found')
-  if(name==='cancel_order'){check(['PLACED','ACCEPTED'].includes(status(o)),'Cancellation unavailable after preparation begins');o.cancelled_at=Date.now()}
-  return show(o)
- }
- return ['track_order','view_cart','search_restaurants','get_menu'].includes(name)?execute((await account(token)).state):change(token,execute)
+  return menu
+    ? { restaurant: results[0] }
+    : {
+        restaurants: results
+          .sort((x, y) => y.rating - x.rating)
+          .slice(0, a.limit ?? 10),
+      };
+}
+export function cart(s: any) {
+  const items = s.cart.map((i: any) => {
+    const d = byId.get(i.dish_id),
+      r = restaurant(d?.restaurant_id);
+    check(
+      d && r?.city === s.profile.city && r.is_open,
+      "Restaurant closed or unavailable",
+    );
+    check(
+      allowed(d, s.profile),
+      "Dish conflicts with dietary or allergen restrictions",
+    );
+    return {
+      ...d,
+      quantity: i.quantity,
+      restaurant: r.name,
+      eta_minutes: d.prep_minutes + travel(s.profile, r),
+    };
+  });
+  return {
+    items,
+    total: items.reduce((n: number, i: any) => n + i.quantity * i.price, 0),
+    eta_minutes: Math.max(0, ...items.map((i: any) => i.eta_minutes)),
+    revision: s.revision,
+  };
+}
+export function reset(s: any) {
+  s.revision++;
+  delete s.pending;
+}
+export function status(o: any, now = Date.now()) {
+  const age = now - o.placed_at;
+  return o.cancelled_at
+    ? "CANCELLED"
+    : age >= o.duration
+      ? "DELIVERED"
+      : age >= o.duration * 0.65
+        ? "OUT_FOR_DELIVERY"
+        : age >= o.duration * 0.25
+          ? "PREPARING"
+          : age >= o.duration * 0.1
+            ? "ACCEPTED"
+            : "PLACED";
+}
+export const show = (o: any) => ({ ...o, status: status(o) });
+const id = z.string().min(1).max(100),
+  qty = z.number().int().min(1).max(100);
+const filters = {
+  max_price: z.number().positive().optional(),
+  max_eta: z.number().positive().optional(),
+  veg: z.boolean().optional(),
+  jain: z.boolean().optional(),
+  exclude: allergies.optional(),
+  min_spice: z.number().min(0).max(5).optional(),
+  max_spice: z.number().min(0).max(5).optional(),
+  query: z.string().max(100).optional(),
+};
+export const specs: Record<string, [string, z.ZodRawShape, z.ZodRawShape]> = {
+  search_restaurants: [
+    "Search open local restaurants. Price is per dish in INR, ETA in minutes. Includes matching dishes.",
+    {
+      ...filters,
+      cuisine: id.optional(),
+      min_rating: z.number().min(0).max(5).optional(),
+      limit: qty.optional(),
+    },
+    {
+      restaurants: z.array(
+        z
+          .object({
+            id,
+            name: id,
+            dishes: z.array(
+              z
+                .object({
+                  id,
+                  name: id,
+                  price: z.number(),
+                  eta_minutes: z.number(),
+                })
+                .passthrough(),
+            ),
+          })
+          .passthrough(),
+      ),
+    },
+  ],
+  get_menu: [
+    "Read eligible menu by restaurant_id.",
+    { restaurant_id: id, ...filters },
+    {
+      restaurant: z
+        .object({
+          id,
+          dishes: z.array(
+            z.object({ id, name: id, price: z.number() }).passthrough(),
+          ),
+        })
+        .passthrough(),
+    },
+  ],
+  add_to_cart: [
+    "Add quantity of a dish to this cart.",
+    { dish_id: id, quantity: qty.default(1) },
+    {},
+  ],
+  edit_cart: [
+    "Set quantity (0 removes) or atomically replace with replacement_id.",
+    {
+      dish_id: id,
+      quantity: z.number().int().min(0).max(100),
+      replacement_id: id.optional(),
+    },
+    {},
+  ],
+  view_cart: ["Read current cart.", {}, {}],
+  preview_order: [
+    "Show the customer the exact total and ask permission. Expires after 5 minutes.",
+    {},
+    {
+      confirmation_id: id,
+      expires_at: z.number(),
+      requires_extra_approval: z.boolean(),
+    },
+  ],
+  place_order: [
+    "Only after explicit approval. Over INR 2000 ask again after the first call and pass extra_confirmed on the second.",
+    { confirmation_id: id, extra_confirmed: z.boolean().optional() },
+    {
+      order_id: id.optional(),
+      requires_extra_approval: z.boolean().optional(),
+      status: id.optional(),
+      total: z.number(),
+    },
+  ],
+  track_order: [
+    "Track your order by order_id.",
+    { order_id: id },
+    { order_id: id, status: id },
+  ],
+  cancel_order: [
+    "Cancel before preparation begins.",
+    { order_id: id },
+    { order_id: id, status: id },
+  ],
+};
+for (const k of ["add_to_cart", "edit_cart", "view_cart", "preview_order"])
+  Object.assign(specs[k][2], {
+    items: z.array(
+      z
+        .object({ id, name: id, quantity: qty, price: z.number() })
+        .passthrough(),
+    ),
+    total: z.number(),
+    revision: z.number(),
+    eta_minutes: z.number(),
+  });
+const orderFields = {
+  items: z.array(
+    z.object({ id, name: id, price: z.number(), quantity: qty }).passthrough(),
+  ),
+  total: z.number(),
+  placed_at: z.number(),
+  duration: z.number(),
+  address: id,
+  confirmation_id: id,
+  revision: z.number(),
+  eta_minutes: z.number(),
+  cancelled_at: z.number().optional(),
+};
+for (const key of ["track_order", "cancel_order"])
+  Object.assign(specs[key][2], orderFields);
+Object.assign(specs.place_order[2], z.object(orderFields).partial().shape, {
+  message: z.string().optional(),
+});
+export async function run(
+  token: string,
+  name: string,
+  args: any,
+): Promise<any> {
+  if (!Object.hasOwn(specs, name)) throw new Problem("Unknown tool");
+  const a: any = z.object(specs[name][1]).strict().parse(args);
+  const execute = (s: any) => {
+    if (name === "search_restaurants" || name === "get_menu")
+      return search(s, a, name === "get_menu");
+    if (name === "view_cart") return cart(s);
+    if (name === "add_to_cart" || name === "edit_cart") {
+      const line = s.cart.find((i: any) => i.dish_id === a.dish_id);
+      if (name === "edit_cart") {
+        check(line, "Item missing");
+        s.cart = s.cart.filter((i: any) => i !== line);
+      }
+      if (a.quantity) {
+        const dish_id = a.replacement_id || a.dish_id;
+        check(byId.has(dish_id), "Dish not found");
+        check(
+          s.cart.every(
+            (i: any) =>
+              byId.get(i.dish_id).restaurant_id ===
+              byId.get(dish_id).restaurant_id,
+          ),
+          "Choose dishes from one restaurant per order",
+        );
+        const old = s.cart.find((i: any) => i.dish_id === dish_id);
+        if (old) old.quantity = qty.parse(old.quantity + a.quantity);
+        else s.cart.push({ dish_id, quantity: a.quantity });
+      }
+      reset(s);
+      const c = cart(s);
+      if (s.context.limit && a.quantity) {
+        check(
+          c.total <= s.context.limit,
+          "Above your current request limit. Start a new search to change it.",
+        );
+        check(
+          c.items.every(
+            (d: any) =>
+              !s.context.exclude?.some((x: string) =>
+                d.allergens.includes(x),
+              ) &&
+              (!s.context.veg || d.veg_type === "veg") &&
+              (!s.context.jain || d.jain_friendly) &&
+              (!s.context.max_eta || d.eta_minutes <= s.context.max_eta),
+          ),
+          "Cart conflicts with your current request.",
+        );
+      }
+      check(
+        c.total <= s.profile.budget,
+        "Above your ₹" +
+          s.profile.budget +
+          " budget. Review your profile limit first." +
+          (c.total > 2000
+            ? " Orders above ₹2,000 also require a second approval."
+            : ""),
+      );
+      return c;
+    }
+    if (name === "preview_order") {
+      const c = cart(s);
+      check(c.items.length, "Cart is empty");
+      s.pending = {
+        ...c,
+        confirmation_id: uid(),
+        expires_at: Date.now() + 300000,
+        requires_extra_approval: c.total > 2000,
+      };
+      return s.pending;
+    }
+    if (name === "place_order") {
+      const prior = s.orders.find(
+        (v: any) => v.confirmation_id === a.confirmation_id,
+      );
+      if (prior) return show(prior);
+      const p = s.pending,
+        c = cart(s);
+      check(
+        p &&
+          p.confirmation_id === a.confirmation_id &&
+          p.expires_at > Date.now() &&
+          p.revision === s.revision &&
+          c.total === p.total &&
+          c.total <= s.profile.budget &&
+          JSON.stringify(c.items) === JSON.stringify(p.items),
+        "Invalid, changed or expired preview. Preview again.",
+      );
+      if (c.total > 2000 && (!p.second || !a.extra_confirmed)) {
+        p.second = true;
+        return {
+          requires_extra_approval: true,
+          total: c.total,
+          message: "Ask again for explicit high-value approval.",
+        };
+      }
+      const o = {
+        ...c,
+        order_id: uid(),
+        confirmation_id: a.confirmation_id,
+        placed_at: Date.now(),
+        address: s.profile.address || s.profile.city,
+        duration: 120000,
+      };
+      s.orders.unshift(o);
+      s.cart = [];
+      s.context = {};
+      reset(s);
+      return show(o);
+    }
+    const o = s.orders.find((i: any) => i.order_id === a.order_id);
+    check(o, "Order not found");
+    if (name === "cancel_order") {
+      check(
+        ["PLACED", "ACCEPTED"].includes(status(o)),
+        "Cancellation unavailable after preparation begins",
+      );
+      o.cancelled_at = Date.now();
+    }
+    return show(o);
+  };
+  return [
+    "track_order",
+    "view_cart",
+    "search_restaurants",
+    "get_menu",
+  ].includes(name)
+    ? execute((await account(token)).state)
+    : change(token, execute);
 }

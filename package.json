@@ -10,7 +10,9 @@
     "test": "node --test tests/commerce.test.ts",
     "start": "node --env-file-if-exists=.env src/server.ts",
     "build": "vite build web",
-    "eval": "node tests/eval.ts"
+    "eval": "node --env-file-if-exists=.env tests/eval.ts",
+    "check": "tsc --noEmit",
+    "dev": "npm run build && npm start"
   },
   "keywords": [],
   "author": "",

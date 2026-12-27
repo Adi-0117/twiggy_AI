@@ -1,1 +1,14 @@
-{"compilerOptions":{"module":"NodeNext","target":"ES2023","allowImportingTsExtensions":true,"noEmit":true,"skipLibCheck":true,"strict":false,"jsx":"react-jsx","types":["node","vite/client"]},"include":["api","src","tests","web/*.tsx"]}
+{
+  "compilerOptions": {
+    "module": "NodeNext",
+    "target": "ES2023",
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "strict": false,
+    "jsx": "react-jsx",
+    "types": ["node", "vite/client"]
+  },
+  "include": ["api", "src", "tests", "web/*.tsx"]
+}
