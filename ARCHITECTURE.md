@@ -6,7 +6,7 @@ One TypeScript repository contains the React app, the Express commerce API, the 
 flowchart TD
     UI[React chat] --> A[Genie workflow]
     UI --> R[Commerce HTTP routes]
-    A --> L[Claude planner and ranker]
+    A --> L[Claude tool loop]
     A --> C[MCP client]
     C --> M[Registered tools]
     E[External MCP hosts] -->|Streamable HTTP| M
@@ -18,30 +18,28 @@ flowchart TD
 
 ## Walk one request
 
-1. The browser sends a user message to POST /api/chat. Express validates the account cookie or evaluation bearer token. The response is a stream of newline-delimited JSON events. The UI renders tool starts and completions, elapsed time, a result summary, dish cards, text and previews. The stream carries actual tool progress and chunks of assembled text. Claude returns structured plans and ranking choices. It never renders catalogue HTML.
-2. Rules in `src/language.ts` read the message first and settle clear approvals, refusals, tracking, cancellation, cart edits and common follow-ups such as "something cheaper" or "the second one". For open wording, src/planner.ts asks Claude to call plan_turn to name the intent and extract constraints. It sees the cart, the dishes on screen and the last three exchanges. Explicit price, diet, quantity, ETA and allergen words override the model. Each model field is validated separately, so one bad value does not discard the rest. With no key or a provider failure, the rules handle common requests. They cannot understand every phrase.
-3. The official MCP client requests view_cart and search_restaurants. Local execution uses HTTP. On Vercel, the SDK's linked in-process transports call the same server factory and authenticated tool handlers without a second serverless invocation. External hosts always use /mcp.
-4. The commerce engine loads the immutable catalogue from JSON, preserving the supplied IDs. It drops restaurant descriptions before any search. Filtering precedes ranking. Claude may select a candidate ID from the shortlist. An unknown ID triggers rating-based fallback. Prices, availability and allergy checks remain under server control.
+1. The browser sends a user message to POST /api/chat. Express validates the account cookie or evaluation bearer token. The response is a stream of newline-delimited JSON events. The UI renders tool starts and completions, elapsed time, a result summary, dish cards, text and previews. The server streams tool progress and sentence-sized model output. Checkout text comes from the server.
+2. The server handles approvals, cancellation and explicit exclusions. For ordinary conversation, src/native.ts gives Claude the recent exchanges, numbered cards, cart and a limited set of tools discovered through MCP. Each round appends the tool request and its result. Claude can refine the search, quote a meal, propose a cart edit or select cards for a reply.
+3. Local execution uses HTTP. On Vercel, the SDK's linked in-process transports call the same server factory and authenticated tool handlers without a second serverless invocation. External hosts always use /mcp.
+4. The commerce engine loads the immutable catalogue from JSON, preserving the supplied IDs. It drops restaurant descriptions before any search. Only known dishes can be selected. The commerce engine validates final quantities, restaurant, diet, allergies and budget together before changing any line. A check_only request returns a quote without writing.
 5. A recommendation can be added or an explicit order request can prepare a cart. Genie shows the resulting items and price. Browser approvals must include the displayed confirmation_id and matching second-approval flag. A stale tab receives a request to review the cart again. The text-only evaluation bearer route still accepts a plain affirmative turn for the current pending preview. For totals above ₹2,000 the first approval only advances to another prompt. The next approval submits extra_confirmed.
 6. The server validates the current snapshot and writes the order, consumption record and empty cart atomically. An SSE connection reports changes in the most recent order. On reconnect it recalculates the current state from the saved schedule.
 
 ### Ask or act
 
-Genie is a workflow, not a free-running agent: code chooses every tool, and Claude interprets wording and ranks a shortlist.
+The loop allows six tool rounds and a separate streamed answer. Model calls share a 32-second deadline and stop starting new requests after the usage threshold. Without a key, or after a provider failure before a write attempt or published result, a local parser handles common requests. For named dishes, the server can also check an incomplete model result against the local catalogue. After a cart write attempt Genie avoids replaying the request.
 
-- **Placing or cancelling an order** needs words the rules recognise. An approval must consist only of approval words, so "yes but make it two" is not one. If only the model thinks the user approved or wants to cancel, Genie asks.
-- **A yes answers the latest question.** If a turn ends with any question other than "place this order?", the earlier preview is dropped.
-- **Adding to the cart** needs an instruction and an exact match. A substitute is always offered, never added.
-- **A follow-up** adjusts the previous request and keeps its other limits. A side question is answered, then the open question is repeated.
-- **Friendly wording from the model** is limited to one sentence and dropped if it states a number, price, order status, allergen or health effect.
-- **Nothing to go on** gets one clarifying question. If the user then says "you choose", Genie suggests something.
+- **Checkout and cancellation** stay outside the model's tools. A compound reply such as "yes but make it two" cannot approve an order.
+- **Ambiguous edits** invalidate checkout. When more than one dish could be the target of a quantity change, Genie asks which dish to edit. A bare yes cannot resolve that question.
+- **Group requests** use ordered dish IDs. If the full list is invalid the cart stays unchanged. The server reports the combined price and any restaurant or budget conflict.
+- **Conversation** uses model-generated prose with checks for unsupported prices, allergy claims and transaction claims. Those checks are heuristic. Cards, previews and receipts display server data.
 - **Allergies stated in chat** are stored on the account until a new conversation starts, and every tool enforces them like saved ones. Conflicting cart items are removed and named.
 
 ## Data and concurrency
 
 The catalogue has 120 restaurants and 3,000 dishes. Each dish refers to one restaurant. Menus are filtered for the current profile. The supplied is_open flag governs the simulation. Delivery minutes equal preparation plus great-circle distance at 25 km/h rounded up. A multi-item order uses the slowest dish. The profile accepts coordinates as lat and lng. Without them the city centre is used. Typed address text is stored for delivery and is not geocoded.
 
-PostgreSQL and SQLite share two tables. The accounts table stores the unique email, scrypt password verifier, hashed session token, expiry and concurrency revision. The JSON state holds a profile, conversation constraints, up to 12 recent text exchanges, one single-restaurant cart and its pending confirmation. Reloading the browser restores text and a current preview. A new conversation clears chat history and chat-only allergies. The planner receives at most three exchanges truncated to 200 characters per speaker.
+PostgreSQL and SQLite share two tables. The accounts table stores the unique email, scrypt password verifier, hashed session token, expiry and concurrency revision. The JSON state holds a profile, conversation constraints, up to 12 recent exchanges with ordered cards and tool summaries, one single-restaurant cart and its pending confirmation. Reloading the browser restores text, cards and a current preview. A new conversation clears chat history and chat-only allergies. Raw tool messages are used within a turn. Later turns use stored summaries.
 
 The twiggy_orders table holds one receipt per order. A foreign key links the account, a unique confirmation ID prevents duplicate redemption, and an index covers account and placement time. Receipt JSON preserves the original line items. Cancellation updates a separate timestamp. Checkout writes the receipt and clears the cart in the same transaction. Concurrent updates compare the account revision, session token and expiry, then retry up to five times if the revision changed. Old embedded receipts migrate on the next account write. Back up persistent data before deploying and avoid running older writers after migration.
 
@@ -59,8 +57,8 @@ A client that called tools/list before checkout rejected our successful order re
 
 ## Trust and limitations
 
-The test-token endpoint creates a fresh isolated evaluation account, with no access to existing users. Login rotates the active token. The prototype uses process-local request limits, one active login per account and no real payments. Use provider spending caps before exposing a paid key. The public eval endpoint and temporary guest accounts would need stronger abuse controls and cleanup for a commercial launch. The catalogue only covers listed allergens and cannot establish kitchen cross-contact safety. The model sees the current message, the last three exchanges, dish names in the cart and a small eligible shortlist, never passwords or payment credentials.
+The test-token endpoint creates a fresh isolated evaluation account, with no access to existing users. Login rotates the active token. The prototype uses process-local request limits, one active login per account and no real payments. Use provider spending caps before exposing a paid key. The public eval endpoint and temporary guest accounts would need stronger abuse controls and cleanup for a commercial launch. The catalogue only covers listed allergens and cannot establish kitchen cross-contact safety. The model receives user messages, conversation history, relevant profile constraints, cart details and tool results. Avoid putting sensitive information in chat.
 
 ## AI assistance
 
-AI coding tools helped design and implement the project, produce sample food photography and draft tests and documentation. Checks include TypeScript compilation, SDK calls over HTTP, MCP Inspector, Chromium UI exercises, deterministic clock checks, account isolation, replay and concurrent checkout tests. Claude is limited to interpretation and ranking. It does not calculate payable totals or decide whether to bypass checkout.
+AI coding tools helped design and implement the project, produce sample food photography and draft tests and documentation. Checks include TypeScript compilation, SDK calls over HTTP, MCP Inspector, Chromium UI exercises, deterministic clock checks, account isolation, replay and concurrent checkout tests. Claude can search, compare and propose cart changes. It does not calculate payable totals or decide whether to bypass checkout.

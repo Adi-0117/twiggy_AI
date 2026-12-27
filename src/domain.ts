@@ -80,6 +80,12 @@ export type ConversationContext = {
   resume?:
     (CartLine & { replacement_id?: string }) | { pick: true; quantity: number };
 };
+export type Exchange = {
+  user: string;
+  genie: string;
+  cards?: { id: string; eta_minutes: number }[];
+  steps?: { tool: string; summary: string }[];
+};
 export type AccountState = {
   profile: UserProfile;
   cart: CartLine[];
@@ -89,7 +95,7 @@ export type AccountState = {
   context: ConversationContext;
   evaluation: boolean;
   avoid?: string[];
-  talk?: { user: string; genie: string }[];
+  talk?: Exchange[];
 };
 export type ToolResult = { ms: number; summary: string; failed?: boolean };
 export type AgentEvent =

@@ -84,6 +84,7 @@ export async function avoid(token: string, allergens: string[]) {
   });
 }
 type SearchFilters = {
+  together?: string[];
   query?: string;
   restaurant_id?: string;
   cuisine?: string;
@@ -121,7 +122,7 @@ export function search(s: AccountState, a: SearchFilters, menu = false) {
     )
       continue;
     const t = travel(p, r);
-    const list = dishes
+    let list = dishes
       .filter(
         (d) =>
           d.restaurant_id === r.id &&
@@ -140,6 +141,23 @@ export function search(s: AccountState, a: SearchFilters, menu = false) {
       )
       .map((d) => ({ ...d, eta_minutes: t + d.prep_minutes }))
       .sort((x, y) => y.rating - x.rating || x.eta_minutes - y.eta_minutes);
+    if (a.together) {
+      const matches: typeof list = [];
+      for (const query of a.together) {
+        const words = query.toLowerCase().split(/\s+/);
+        const best = list
+          .filter(
+            (d) =>
+              words.every((w) => d.name.toLowerCase().includes(w)) &&
+              !matches.includes(d),
+          )
+          .sort((a, b) => a.price - b.price)[0];
+        if (!best) break;
+        matches.push(best);
+      }
+      if (matches.length !== a.together.length) continue;
+      list = matches;
+    }
     if (list.length || menu) results.push({ ...r, dishes: list });
   }
   // A dish actually called "masala dosa" beats any dish sold at a Dosa House.
@@ -150,7 +168,7 @@ export function search(s: AccountState, a: SearchFilters, menu = false) {
   if (!menu)
     results = results.map((r) => ({
       ...r,
-      dishes: r.dishes.slice(0, a.per_restaurant ?? 3),
+      dishes: r.dishes.slice(0, a.together?.length ?? a.per_restaurant ?? 3),
     }));
   return menu
     ? { restaurant: results[0] }
@@ -220,9 +238,10 @@ const filters = {
 };
 export const specs: Record<string, [string, z.ZodRawShape, z.ZodRawShape]> = {
   search_restaurants: [
-    "Search open local restaurants. Price is per dish in INR, ETA in minutes. Includes matching dishes.",
+    "Search open local restaurants. Price is per dish in INR, ETA in minutes. Includes matching dishes. Set together to a list of dish names to find restaurants selling the entire combination.",
     {
       ...filters,
+      together: z.array(id).min(2).max(8).optional(),
       cuisine: id.optional(),
       min_rating: z.number().min(0).max(5).optional(),
       limit: qty.optional(),
@@ -268,6 +287,20 @@ export const specs: Record<string, [string, z.ZodRawShape, z.ZodRawShape]> = {
     { dish_id: id, quantity: qty.default(1) },
     {},
   ],
+  update_cart: [
+    "Set final quantities of one or more dishes atomically. Omitted dishes stay in cart. Zero removes. Pass the current cart revision. check_only validates and quotes without changing anything.",
+    {
+      items: z
+        .array(
+          z.object({ dish_id: id, quantity: z.number().int().min(0).max(100) }),
+        )
+        .min(1)
+        .max(25),
+      revision: z.number().int().nonnegative(),
+      check_only: z.boolean().optional(),
+    },
+    {},
+  ],
   edit_cart: [
     "Set quantity (0 removes) or atomically replace with replacement_id.",
     {
@@ -308,7 +341,13 @@ export const specs: Record<string, [string, z.ZodRawShape, z.ZodRawShape]> = {
     { order_id: id, status: id },
   ],
 };
-for (const k of ["add_to_cart", "edit_cart", "view_cart", "preview_order"])
+for (const k of [
+  "update_cart",
+  "add_to_cart",
+  "edit_cart",
+  "view_cart",
+  "preview_order",
+])
   Object.assign(specs[k][2], {
     items: z.array(
       z
@@ -364,6 +403,66 @@ export async function run(
     if (name === "search_restaurants" || name === "get_menu")
       return search(s, a, name === "get_menu");
     if (name === "view_cart") return cart(s);
+    if (name === "update_cart") {
+      check(
+        a.revision === s.revision,
+        "Cart changed. Review the current cart again.",
+      );
+      const lines = new Map(s.cart.map((i) => [i.dish_id, i.quantity]));
+      const changed = new Set<string>();
+      for (const { dish_id, quantity } of a.items) {
+        check(
+          byId.has(dish_id) && !changed.has(dish_id),
+          "Unknown or duplicate dish",
+        );
+        changed.add(dish_id);
+        if (quantity) lines.set(dish_id, quantity);
+        else check(lines.delete(dish_id), "Item missing");
+      }
+      const next = {
+        ...s,
+        cart: Array.from(lines, ([dish_id, quantity]) => ({
+          dish_id,
+          quantity,
+        })),
+      };
+      const c = cart(next);
+      const groups = new Map<string, number>();
+      for (const d of c.items)
+        groups.set(
+          d.restaurant,
+          (groups.get(d.restaurant) ?? 0) + d.price * d.quantity,
+        );
+      const limit = Math.min(s.profile.budget, s.context.limit ?? Infinity);
+      const issues = [];
+      if (new Set(c.items.map((i) => i.restaurant_id)).size > 1)
+        issues.push(
+          "Each order must come from one restaurant (" +
+            Array.from(groups, ([name, total]) => name + " ₹" + total).join(
+              ", ",
+            ) +
+            ").",
+        );
+      if (c.total > limit)
+        issues.push(
+          "That’s ₹" + (c.total - limit) + " over your ₹" + limit + " limit.",
+        );
+      check(
+        !issues.length,
+        "The combined total is ₹" +
+          c.total +
+          ". " +
+          issues.join(" ") +
+          " Your cart is unchanged.",
+      );
+      checkRequest(s, c);
+      if (!a.check_only) {
+        s.cart = next.cart;
+        reset(s);
+        c.revision = s.revision;
+      }
+      return c;
+    }
     if (name === "add_to_cart" || name === "edit_cart") {
       const line = s.cart.find((i) => i.dish_id === a.dish_id);
       if (name === "edit_cart") {
@@ -469,7 +568,8 @@ export async function run(
     "view_cart",
     "search_restaurants",
     "get_menu",
-  ].includes(name)
+  ].includes(name) ||
+    (name === "update_cart" && a.check_only)
     ? execute((await account(token)).state)
     : change(token, execute);
 }

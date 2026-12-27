@@ -100,7 +100,16 @@ function App() {
     const u = await api("me");
     if (restore) {
       const restored: Turn[] = (u.history || []).map(
-        ({ user, genie }: { user: string; genie: string }) => ({
+        ({
+          user,
+          genie,
+          dishes,
+        }: {
+          user: string;
+          genie: string;
+          dishes?: Turn["dishes"];
+        }) => ({
+          dishes,
           q: user,
           body: genie,
           tools: [],
