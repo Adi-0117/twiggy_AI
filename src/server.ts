@@ -49,6 +49,7 @@ app.get('/api/me',(_,res)=>{
  const s=res.locals.user.state
  res.json({guest:s.evaluation,profile:s.profile,cart:cart(s),orders:s.orders.slice(0,30).map(show),pending:s.pending?.expires_at>Date.now()?s.pending:null,claude:!!process.env.ANTHROPIC_API_KEY})
 })
+app.post('/api/reset-chat',async(_,res)=>{res.json(await change(res.locals.token,s=>{s.context={};delete s.pending;return {ok:true}}))})
 app.post('/api/logout',async(_,res)=>{await logout(res.locals.token);res.clearCookie('twiggy').json({ok:true})})
 app.put('/api/profile',async(req,res)=>{
  const p=profile.parse(req.body)
